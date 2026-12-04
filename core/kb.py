@@ -233,11 +233,14 @@ def git_changed_paths(repo_root: Path, kb_dir: Path, base_ref: str | None = None
     commands.append(["git", "-C", str(repo_root), "ls-files", "--others", "--exclude-standard", "--", rel_kb])
 
     for cmd in commands:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0:
-            continue
-        for line in proc.stdout.splitlines():
-            line = line.strip()
-            if line:
-                changed.add((repo_root / line).resolve())
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                continue
+            for line in proc.stdout.splitlines():
+                line = line.strip()
+                if line:
+                    changed.add((repo_root / line).resolve())
+        except FileNotFoundError:
+            break
     return sorted(changed)
