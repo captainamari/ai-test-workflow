@@ -143,6 +143,7 @@ class WorkflowV2Tests(unittest.TestCase):
         self.assertEqual(report["passed"], 10)
         self.assertEqual(len(report["blocked"]), 1)
 
+    @unittest.skipUnless(shutil.which('git') is not None, 'Requires git CLI')
     def test_git_impact_detects_stale_playbooks_and_preview_marks_them(self):
         # 在临时独立 Git 仓库中模拟“修改 R03 规则” → impact 精准标出 C04 为 stale
         repo = self.base / "mini_repo"
