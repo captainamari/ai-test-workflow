@@ -1,25 +1,26 @@
 ---
 name: ai-test-workflow
-description: Build reviewable business rules and executable test plans from requirements, API contracts, domain knowledge and existing tests. Use for staged test generation or diagnosing a failed generated case in the companion Python workflow project.
+description: Git-native, knowledge-driven AI test workflow paired with the xat contract test framework. Use for updating business knowledge rules, incrementally designing reviewable playbooks, rendering xat regression scripts, diagnosing failures with xat JSON v2 reports, and feeding root causes back into the knowledge base.
 ---
 
-# AI test workflow
+# AI Test Workflow (V2 — Git Knowledge + xat)
 
-Work from the companion project root containing `workflow.py`. The user supplies a run directory. Keep other runs and company repositories unchanged unless the task explicitly includes them.
+Work from the repository root containing `workflow.py`. The workflow assumes two lightweight foundations:
 
-Read that run's `inputs/requirements.md`, `contract.json`, `domain.md`, `capabilities.json` and `existing_test.py`. Use [formats.md](references/formats.md) for artifact structure and workflow commands.
+1. **Git Knowledge Base** (`knowledge/` by default, or an external `--kb-dir`): active rules (`rules/*.md`), shared `xat` JSON contracts (`contracts/*.json`), Python testability capabilities (`capabilities.json`), and lessons learned (`pitfalls.md`).
+2. **Contract Test Framework (`xat`)**: provides `BaseCase`, `JsonTemplateProvider` / `ContractProvider`, `@case_meta`, redacted HTTP failure diagnostics, JUnit XML, and concurrent execution (`xatrun`).
 
-Choose the stage that matches the request:
+Read [formats.md](references/formats.md) for artifact structure and commands, then choose the stage matching the request:
 
-- Requirements to rules: read [01-spec.md](references/01-spec.md), write `spec.json`, run `check --stage spec`, and present unresolved questions and rules for business review.
-- Reviewed rules to cases: verify that `review-spec.json` matches the current inputs and spec, read [02-cases.md](references/02-cases.md), write `cases.json`, run `check --stage cases`, and present the test plan for review.
-- Reviewed cases to code and results: use `workflow.py render` then `workflow.py run`. Use [03-diagnose.md](references/03-diagnose.md) to explain failures. Do not rewrite a failing expectation to match observed behavior.
-- Company framework migration: read [04-adapt.md](references/04-adapt.md). Map real capabilities before implementing an adapter or changing the case schema.
+- **Requirement review → Knowledge Base update**: read [01-kb-update.md](references/01-kb-update.md). Update `knowledge/rules/` and `knowledge/contracts/`, surface conflicts as open questions, and run `workflow.py impact`.
+- **Knowledge diff → Incremental Playbooks**: read [02-playbook-gen.md](references/02-playbook-gen.md). Run `workflow.py impact`, read `knowledge/pitfalls.md`, update only affected/new cases in `playbooks/*.json`, run `workflow.py check` and `workflow.py preview`, and stop for human PR review.
+- **Approved Playbooks → Regression Scripts & Run**: run `workflow.py render` (commit updated `generated_tests/test_*.py` for daily regression) and `workflow.py run` (or `xatrun generated_tests`). CI guards drift with `workflow.py render --check`.
+- **Execution / Daily Regression Failure → Diagnose & Learn**: read [03-diagnose-and-learn.md](references/03-diagnose-and-learn.md). Consume `xat` JSON v2 reports (`state`, `meta.playbook_id`, `meta.kb_refs`, redacted `http_exchanges`). Never change an expectation to fit a buggy implementation. Whenever root cause is a playbook/expectation gap, produce **both** the playbook fix AND a `knowledge/rules/` or `knowledge/pitfalls.md` update so the mistake does not recur.
+- **New Team Onboarding**: read [04-onboard-team.md](references/04-onboard-team.md) to connect a team's Python testability APIs and contract source (`JsonTemplateProvider` / OpenAPI / Protobuf).
 
-Only repair artifacts belonging to the current stage. Reuse rule and case IDs when their meaning is unchanged. If a source conflicts with another source, retain the conflict as an open question instead of selecting the convenient answer. Missing execution or observation capabilities keep the affected case blocked.
+## Non-Negotiable Rules
 
-The `approve` command records a review decision; do not issue it on a person's behalf unless that person explicitly confirmed the current artifact. A matching hash proves version association, not the identity or quality of the reviewer. The bundled `demo` is a reference replay and deliberately labels its review records as non-human examples.
-
-For a check failure, make at most two targeted repair attempts using the reported errors. Then return the remaining errors, relevant input excerpts and the blocked artifact. Stop after the requested stage; do not add publishing, company-system calls or unrelated dependency setup.
-
-For a generation-quality evaluation, do not read `examples/reference/` or `demo_service.py` before producing rules and cases. Those files contain answers or implementation behavior and would contaminate the trial. They may be used later to inspect a failed local demonstration, with that use recorded.
+- Never hand-edit files in `generated_tests/` — playbooks are the single source of truth; regenerate via `workflow.py render`.
+- Never invent capabilities or hide missing testability APIs with `skip`. Keep affected cases `blocked` with explicit `blocked_reason` and `required_caps` so devs receive an actionable capability gap list.
+- For generation quality evaluation, do not read `examples/inventory_demo/service.py` before producing rules and playbooks.
+- Limit automatic targeted check repairs to at most two attempts, then report exact errors to the reviewer.

@@ -1,0 +1,65 @@
+name: AI Test Workflow CI & Daily Regression
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    # 每日定时回归示例（UTC 02:00 / 北京时间 10:00）
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  workflow-gates:
+    name: Playbook Check, Render Drift Guard & Demo Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install xat contract test framework
+        run: python -m pip install "git+https://github.com/captainamari/xat.git"
+
+      - name: Check knowledge base, playbooks & contracts
+        run: python workflow.py check
+
+      - name: Guard against generated script drift (generated_tests == playbooks)
+        run: python workflow.py render --check
+
+      - name: Run workflow regression tests
+        run: python -m unittest test_workflow -v
+
+      - name: Run end-to-end xat demo (baseline + 3 seeded faults)
+        run: python workflow.py demo
+
+      - name: Generate PR review preview table
+        if: github.event_name == 'pull_request'
+        run: python workflow.py preview --base origin/${{ github.base_ref }} --output pr-playbook-preview.md
+
+  daily-regression-template:
+    name: Daily Regression (Target Env Template)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install xat
+        run: python -m pip install "git+https://github.com/captainamari/xat.git"
+      - name: Run daily regression against staging (replace WORKFLOW_DEMO_URL with team staging secret)
+        run: |
+          if [ -n "${{ secrets.STAGING_BASE_URL }}" ]; then
+            WORKFLOW_DEMO_URL="${{ secrets.STAGING_BASE_URL }}" \
+              xatrun generated_tests -c 4 --redact-http --tag regression \
+              --json-report reports/daily-xat.json --junit-xml reports/daily-junit.xml
+          else
+            echo "STAGING_BASE_URL 未配置，执行内置 demo 验证闭环"
+            python workflow.py demo
+          fi
