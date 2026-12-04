@@ -61,8 +61,11 @@ def parse_front_matter(path: Path) -> tuple[dict[str, Any], str]:
             raise ValueError(f"Front Matter 存在重复字段 {key}：{path}")
         if raw_val == "" or raw_val.lower() == "null":
             meta[key] = None
-        elif raw_val.startswith("[") or raw_val.startswith("{") or (raw_val.startswith('"') and raw_val.endswith('"')):
-            meta[key] = json.loads(raw_val)
+        elif raw_val.startswith('[') or raw_val.startswith('{') or (raw_val.startswith('"') and raw_val.endswith('"')):
+            try:
+                meta[key] = json.loads(raw_val)
+            except json.JSONDecodeError as e:
+                raise ValueError(f'Front Matter 字段 {key} 的 JSON 格式无效（{path}）：{e}') from None
         elif raw_val.startswith("'") and raw_val.endswith("'"):
             meta[key] = raw_val[1:-1]
         elif raw_val.lower() in ("true", "false"):
