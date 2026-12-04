@@ -205,11 +205,14 @@ def load_kb(kb_dir: Path) -> KnowledgeBase:
 
 
 def git_head_commit(repo_root: Path) -> str | None:
-    proc = subprocess.run(
-        ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
-        capture_output=True, text=True, check=False,
-    )
-    return proc.stdout.strip() if proc.returncode == 0 else None
+    try:
+        proc = subprocess.run(
+            ['git', '-C', str(repo_root), 'rev-parse', 'HEAD'],
+            capture_output=True, text=True, check=False,
+        )
+        return proc.stdout.strip() if proc.returncode == 0 else None
+    except FileNotFoundError:
+        return None
 
 
 def git_changed_paths(repo_root: Path, kb_dir: Path, base_ref: str | None = None) -> list[Path]:
