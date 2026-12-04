@@ -1,56 +1,61 @@
-# Artifact formats and commands
+# V2 Artifact Formats & Commands
 
-All paths passed to commands below are relative to the project root. Replace `runs/pilot` with the chosen run directory. Python 3.10+ and the standard library are sufficient. The model is provided by the user's coding assistant; this project does not call or configure a model API.
+All commands run from repository root. Optional global flags `--kb-dir`, `--playbooks-dir`, `--out-dir`, `--reports-dir` allow pointing to an external Git knowledge base or custom directories.
 
-## Inputs
+## 1. Built-in Knowledge Base (`knowledge/`)
 
-`inputs/requirements.md` defines desired behavior. `contract.json` defines actual request/response fields and allowed business codes. `domain.md` defines entity/state/consistency assumptions. `capabilities.json` describes executable test preparation, invocation, observation and cleanup methods. `existing_test.py` shows maintained test style. Capability descriptions are not proof of runtime availability.
+- `knowledge/rules/*.md`: Markdown with simple front matter (`id`, `title`, `scope`, `status: active|deprecated`, optional `revision`, `source`, `supersedes`).
+- `knowledge/contracts/*.json`: Shared `xat.JsonTemplateProvider` format (`{module: {api: {method, path, request, response_required, ...}}}`).
+- `knowledge/capabilities.json`: Team's Python testability API registry (`available: bool`, `kind: setup|action|observe|cleanup`, `method`, `purpose`, optional `contract`).
+- `knowledge/pitfalls.md`: Numbered lessons learned (`## PIT-001: ...`) accumulated from failed test triage. Always read before generating playbooks.
 
-Create a run with `python workflow.py init runs/pilot`. Replace its example inputs before generation; then run `python workflow.py snapshot runs/pilot`. Changing inputs, spec or cases invalidates dependent review hashes. Re-review before rendering. Never overwrite an old report to hide a failure.
+## 2. Domain-Agnostic Playbooks (`playbooks/*.json`)
 
-## spec.json
+Root fields: `module`, `suite_class`, `base_case_import`, `base_case_class`, optional `default_tags`, and `cases` (1..200 items).
 
-The exact root keys are `rules` (nonempty array) and `open_questions` (array of nonempty strings, or empty).
-Each rule has exactly `id`, `statement`, `source`. IDs match `R[0-9]+` and are unique. Source has exactly `file` and `quote`. File is an actual path relative to inputs; quote is an exact excerpt of at least eight characters. A quote match establishes provenance, not semantic correctness.
-
-```json
-{"rules":[{"id":"R01","statement":"数量必须为正整数。","source":{"file":"requirements.md","quote":"这里必须替换为输入文件中的原文片段"}}],"open_questions":[]}
-```
-
-The quote above illustrates structure, not a valid fixture. Use a real excerpt from the selected input.
-
-## cases.json
-
-Root: exactly `cases`, a nonempty array (maximum 100). Each case has exactly these fields:
+Each case contains:
 
 | Field | Meaning |
 | --- | --- |
-| id | Unique `C[0-9]+` |
-| title | Specific test intention |
-| rule_ids | Nonempty array of existing unique rule IDs |
-| status | `ready` or `blocked` |
-| blocked_reason | Empty for ready; actual missing fact or capability for blocked |
-| initial_stock | Nonnegative integer for ready; null for blocked |
-| requests | 1–8 `{quantity, key}` objects for ready; empty for blocked |
-| expect | Expected observations for ready; null for blocked |
+| `id` | Globally unique case ID (e.g. `C01`, `PB-ORD-001`) |
+| `title` | Clear scenario intention |
+| `kb_refs` | Nonempty list of **active** rule IDs from `knowledge/rules/` |
+| `tags` | Optional list of tags propagated to `@case_meta` (e.g. `["smoke"]`, `["negative"]`) |
+| `required_caps` | Exact subset of capability names this case needs (checked per-case!) |
+| `status` | `"ready"` or `"blocked"` |
+| `blocked_reason` | Empty for `ready`; concrete missing API/fact for `blocked` |
+| `setup` | Setup calls `{cap, args, save_as?, cleanup?: {cap, args}}`; `[]` when `blocked` |
+| `steps` | 1..12 steps `{op, contract?, req_patch?, args?, strict?, save_as?, expect_resp?, expect_state?}`; `[]` when `blocked` |
 
-`quantity` preserves its JSON scalar type and value. `key` matches `[a-z0-9-]{1,32}`; equal keys within a case generate equal request IDs. Distinct cases are isolated by a fresh namespace.
+Variable interpolation inside `args`, `req_patch`, and assertions:
+- `"$var"` references a saved variable from `setup` or an earlier step;
+- `"$step.field"` accesses a response field;
+- `"$ns:key"` expands to `self.scoped_id("key")` (per-test isolated namespace; identical keys within one case produce identical IDs);
+- `"$OMIT"` inside `req_patch` removes a template field (`xat.OMIT`) for missing-required-field negative tests.
 
-`expect` has exactly `codes` (one allowed code per request), `remaining_stock` (nonnegative integer), `reservation_count` (nonnegative integer), `same_reservation` (true for multiple successful responses expected to share an ID; null otherwise).
+`expect_state` supports optional `wait_timeout` (seconds) + `wait_interval` to render `xat.wait_until(...)` for asynchronous eventual consistency.
 
-Ready cases require all five provided capabilities to be marked available. Blocked cases retain their rule references, but do not count as executed or accepted. Every rule needs at least one planned case; that is not branch-coverage measurement.
-
-The sample schema targets single-item reservations. A new domain requires a corresponding schema, validator, template and adapter. Do not force unrelated operations into inventory fields.
-
-## Commands
+## 3. Core Commands
 
 ```bash
-python workflow.py check runs/pilot --stage spec
-python workflow.py approve runs/pilot --stage spec --reviewer "reviewer-name"
-python workflow.py check runs/pilot --stage cases
-python workflow.py approve runs/pilot --stage cases --reviewer "reviewer-name"
-python workflow.py render runs/pilot
-python workflow.py run runs/pilot
+# 1. Inspect knowledge changes vs main/HEAD and locate stale or uncovered playbooks
+python workflow.py impact --base origin/main
+
+# 2. Validate rules, per-case capabilities, and xat contract patches
+python workflow.py check
+
+# 3. Render human-readable Markdown table for PR review
+python workflow.py preview --base origin/main
+
+# 4. Deterministically compile playbooks into xat.BaseCase scripts (committed for daily regression)
+python workflow.py render
+python workflow.py render --check   # CI drift guard
+
+# 5. Execute via xat (concurrent + redacted JSON v2 + JUnit XML + blocked delivery check)
+python workflow.py run -c 4
+
+# 6. Built-in end-to-end verification (baseline + 3 seeded faults)
+python workflow.py demo
 ```
 
-Approval commands are performed after the current artifact is actually reviewed. Render writes a new generated directory; old versions remain. Run verifies source, artifact, implementation and generated-file fingerprints before executing. Exit codes: 0 completed successfully; 1 test failure or blocked delivery; 2 invalid input, stale review or setup error.
+Exit codes: `0` complete pass; `1` test failure or incomplete (`blocked`) delivery; `2` validation, contract, or script drift error.

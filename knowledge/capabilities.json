@@ -1,0 +1,33 @@
+{
+  "create_item": {
+    "available": true,
+    "kind": "setup",
+    "method": "InventoryCase.cap_create_item(stock)",
+    "purpose": "创建隔离测试商品并返回 sku"
+  },
+  "reserve_raw": {
+    "available": true,
+    "kind": "action",
+    "contract": "inventory.reserve",
+    "method": "InventoryCase.cap_reserve_raw(contract, req_patch, strict)",
+    "purpose": "通过契约模板拼装并发送预留请求，支持 strict=False 透传非法类型"
+  },
+  "read_stock": {
+    "available": true,
+    "kind": "observe",
+    "method": "InventoryCase.cap_read_stock(sku)",
+    "purpose": "查询商品当前可用库存，验证副作用"
+  },
+  "count_reservations": {
+    "available": true,
+    "kind": "observe",
+    "method": "InventoryCase.cap_count_reservations(sku)",
+    "purpose": "查询商品关联的预留记录条数，验证无脏写入"
+  },
+  "delete_item": {
+    "available": true,
+    "kind": "cleanup",
+    "method": "InventoryCase.cap_delete_item(sku)",
+    "purpose": "删除测试商品及其预留记录，保证每日回归隔离"
+  }
+}

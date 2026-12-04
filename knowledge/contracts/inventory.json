@@ -1,0 +1,24 @@
+{
+  "inventory": {
+    "reserve": {
+      "method": "POST",
+      "path": "/reservations",
+      "request": {
+        "sku": "placeholder-sku",
+        "quantity": 1,
+        "request_id": "placeholder-req"
+      },
+      "response_required": [
+        "code",
+        "reservation_id"
+      ],
+      "business_codes": [
+        "OK",
+        "INVALID_QUANTITY",
+        "INSUFFICIENT_STOCK",
+        "IDEMPOTENCY_CONFLICT",
+        "ITEM_NOT_FOUND"
+      ]
+    }
+  }
+}

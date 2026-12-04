@@ -1,78 +1,94 @@
-# AI Test Workflow
+# AI Test Workflow (V2)
 
-从需求和接口资料生成可审阅的业务规则、测试剧本，再通过 Python 骨架生成并执行测试。附可复用的 Prompt 和 Skill。
+基于 **Git 知识库** 与 **[`xat`](https://github.com/captainamari/xat) 契约测试框架** 的 AI 测试编排工作流：需求评审后维护结构化知识库，AI 依据知识变更与历史避坑库增量生成可审阅的通用测试剧本，经人工 PR 审核后确定性批量编译为标准 `xat` Python 回归脚本，直接入库每日定时回归；失败时消费 `xat` JSON v2 诊断报告（含 `@case_meta` 与脱敏 HTTP 现场）定位根因，并将剧本/预期问题反哺沉淀回知识库。
 
-Python 3.10+，运行工程仅使用标准库。建议在隔离的开发目录运行。支持 Windows、macOS、Linux 的 Python 命令写法；本次验证环境为 Windows / Python 3.12。
+需要 Python 3.11+ 与 `xat >= 0.7.0`（核心工作流本身仅使用 Python 标准库）。
 
-## 获取工程
+## 整体架构（两仓协同）
 
-```sh
-git clone https://github.com/captainamari/ai-test-workflow.git
-cd ai-test-workflow
+```text
+Git 知识库 (knowledge/，支持 --kb-dir 指向外部独立知识库)
+  ├── rules/*.md          带稳定 ID / scope / status 的业务规则
+  ├── contracts/*.json    与 xat.JsonTemplateProvider 共享同一契约格式
+  ├── capabilities.json   研发在 Python 层封装的可测试性 API 清单
+  └── pitfalls.md         执行失败排查反哺沉淀的避坑经验库
+          │
+          ▼  ① workflow.py impact (git diff 算出新增规则与 stale 剧本)
+          ▼  ② AI 按 Skill 增量生成/更新通用剧本 (playbooks/*.json)
+          ▼  ③ workflow.py check + preview → 人工 Git PR 审剧本
+          ▼  ④ workflow.py render → 批量生成标准 xat.BaseCase 脚本 (generated_tests/)
+          │      (CI 用 workflow.py render --check 防生成代码手改漂移)
+          ▼  ⑤ workflow.py run / 每日定时任务 xatrun generated_tests
+          │
+     通过 → 验收与回归完成
+     失败 → 消费 xat JSON v2 报告 (state + meta.kb_refs + 脱敏 http_exchanges)
+            ├─ 系统真 Bug → 输出脱敏证据提缺陷单
+            └─ 剧本/预期错 → 修剧本 + ★反哺更新 knowledge/rules 或 pitfalls.md★
 ```
 
-## 先运行参考示例
+## 快速开始
 
-```sh
+### 1. 安装依赖（配套 `xat` 0.7.0+）
+
+```bash
+# 本地联调或从 GitHub 安装 xat
+python -m pip install -e ../xat
+# 或：python -m pip install "git+https://github.com/captainamari/xat.git"
+```
+
+### 2. 运行端到端自证演示与回归测试
+
+```bash
 python workflow.py demo
 python -m unittest test_workflow -v
 ```
 
-`demo` 在本机随机端口启动 HTTP 服务，执行 10 条参考测试，再分别注入 3 种缺陷。正常版本应 passed；三个缺陷版本应 failed，且失败来自断言。整个 demo 命令返回 0，表示这种预期对比成立。它没有调用模型，使用的是 `examples/reference` 内已写好的规约和剧本；自动生成的 review 记录明确标成 `reference-example-not-human-review`。
+`demo` 启动本地隔离演示服务（[examples/inventory_demo/service.py](examples/inventory_demo/service.py)），通过 `xat` 并发执行 11 条由剧本生成的回归测试（含多商品幂等冲突 `C11`），再分别注入 3 种业务缺陷（`reject-writes`、`double-reserve`、`missing-record`），自动核验：
+1. 基线 11/11 完整通过；
+2. 3 种缺陷全部由 `ASSERT_ERROR` 检出（非脚本异常）；
+3. 每条失败用例的 `xat` JSON v2 报告均附带 `@case_meta`（`playbook_id`、`kb_refs`）及已脱敏的 `http_exchanges`。
 
-宿主机必须允许 Python 监听及连接 127.0.0.1。遇到 socket 权限错误应先解决宿主权限；不要将它记成业务缺陷检出。服务只存内存数据，退出即释放。
+## 日常研发与 AI 协作命令
 
-## 实际让 AI 生成一次
+```bash
+# 1. 知识库更新后，基于 git diff 找出未覆盖规则与过期(stale)剧本
+python workflow.py impact --base origin/main
 
-```sh
-python workflow.py init runs/pilot
+# 2. 按最新知识库、单用例级能力清单与 xat 契约校验剧本
+python workflow.py check
+
+# 3. 输出人类可读的 PR Markdown 评审表
+python workflow.py preview --base origin/main
+
+# 4. 确定性编译为标准 xat 回归脚本（入库供每日定时回归）
+python workflow.py render
+python workflow.py render --check   # CI 门禁：确保入库脚本与剧本 100% 一致
+
+# 5. 通过 xat 并发执行并生成 JSON v2 + JUnit XML + 工作流汇总报告
+WORKFLOW_DEMO_URL=http://127.0.0.1:8080 python workflow.py run -c 4
+# 也可直接用 xatrun 跑每日定时回归（完全不耦合 AI 工作流）
+WORKFLOW_DEMO_URL=http://127.0.0.1:8080 xatrun generated_tests -c 4 --redact-http --tag regression --junit-xml reports/junit.xml
 ```
 
-在当前工程根目录打开可读写文件的编程助手。告诉它本次目录为 `runs/pilot`，按 `skills/ai-test-workflow/SKILL.md` 只完成规则提取阶段。也可直接粘贴 `references/01-spec.md`，连同 `formats.md` 和 inputs 的内容交给普通聊天模型，再手动保存 JSON。不要先把 reference 答案或 demo_service 实现提供给模型。
+- 返回码约定：`0` 完整通过；`1` 测试失败或存在 `blocked` 未完整交付；`2` 知识库/剧本/契约校验失败或生成脚本发生手改漂移。
+- 如接入团队已有独立 Git 知识库，可通过全局参数指定目录：`python workflow.py --kb-dir /path/to/team-kb check`。
 
-业务人员核对 `spec.json` 后执行或委托测试人员执行：
+## 新团队接入（无需修改 `core/` 内核）
 
-```sh
-python workflow.py check runs/pilot --stage spec
-python workflow.py approve runs/pilot --stage spec --reviewer "实际审核者"
-```
+1. 将目标业务规则、接口契约（`xat.JsonTemplateProvider` 格式，大厂 Protobuf/IDL 团队可参考 `xat` 的 `proto_provider_example.py`）和可测试性能力清单维护到 `knowledge/`；
+2. 参考 [examples/inventory_demo/api.py](examples/inventory_demo/api.py)，继承 `xat.BaseCase` 封装团队的 Python 可测试性 API（`cap_*` 方法与 `addCleanup`）；
+3. 配合 [skills/ai-test-workflow/SKILL.md](skills/ai-test-workflow/SKILL.md) 与 4 份闭环 Prompt（`01-kb-update.md` → `02-playbook-gen.md` → `03-diagnose-and-learn.md` → `04-onboard-team.md`）持续迭代；
+4. 复用 [.github/workflows/ci.yml](.github/workflows/ci.yml) 接通 PR 门禁（`check` + `render --check`）与每日定时回归。
 
-让助手按 `references/02-cases.md` 生成剧本。测试人员审核每条前置、请求及独立推导的预期，然后执行：
+## 目录结构
 
-```sh
-python workflow.py check runs/pilot --stage cases
-python workflow.py approve runs/pilot --stage cases --reviewer "实际审核者"
-python workflow.py render runs/pilot
-python workflow.py run runs/pilot
-```
-
-不通过时用 `references/03-diagnose.md` 分析。返回码 0 表示完整通过，1 表示测试失败或部分 blocked，2 表示输入/审核/执行准备错误。审核是本地流程记录，不提供身份认证。摘要匹配只能确认版本关联。
-
-`render` 将 ready 剧本填入固定 Python 骨架，并非自由执行模型输出的 Python。`run` 始终启动配套本机服务，不接受公司 URL。所有报告保存在对应目录的 reports；每次运行是新文件。已有运行目录不会被 init 覆盖。
-
-## 更换资料与公司接入
-
-输入样本位于 runs/pilot/inputs。修改前保留原运行用于追溯；新建运行更容易比较。修改本次 inputs 后执行 `python workflow.py snapshot runs/pilot`，重新生成或核对 spec/cases，再审核。上游变化会使旧审核失效。
-
-当前 schema 只表达单商品同步库存预占。通用部分是分阶段产物、来源关联、审核、模板生成和报告，不是库存字段本身。公司接入需测试开发人员维护：
-
-1. 选一个业务操作，列出范围和不做的部分；整理五类 inputs。
-2. 按 `references/04-adapt.md` 将构造、调用、观察和清理映射到已存在的函数。
-3. 按领域调整 `cases_check`、`code_for`、`harness.py` 和回归样例；超出库存模型时必须同步调整 schema。
-4. 修改 `run_tests` 的服务生命周期入口：用已有测试环境/fixture 取代 `demo_service.serve`，使用现有身份与配置入口。保留测试发现计数、版本校验、失败记录及 blocked 处理。不要只把本机 URL 替换成生产地址。
-5. 先审阅并执行一条成功和一条业务拒绝场景，确认请求确实抵达被测服务、断言有真实观察依据、数据能清理，再扩大到试点集合。
-6. 接入现有 CI。CI 运行已审核产物；需求变化通过代码评审或现有审批记录确认，不能在 CI 内用自动 approve 冒充人工审核。
-
-文件摘要用于追溯，不能抵抗能够同时修改输入、程序、清单和审核记录的人。在公司环境应以代码评审与 CI 权限作为审核凭据。这里不提供完整的执行沙箱、权限系统、分布式并发控制或测试平台。
-
-## 目录
-
-- `examples/inputs`：虚构业务资料、契约、领域说明、能力清单、存量脚本样例。
-- `examples/reference`：手写参考答案，供演示重放和事后比较。
-- `skills/ai-test-workflow`：Skill 入口、格式说明和 4 份可复制 Prompt。
-- `workflow.py`：输入校验、审核关联、生成、执行和报告。
-- `harness.py`：测试基类与 API adapter。
-- `demo_service.py`：本地被测系统和 3 个故障开关。
-- `test_workflow.py`：工作流自身的 10 项回归测试。
-
-示例只覆盖选定规则的代表场景。10 条测试不代表全部边界、分支、并发或完整 API 契约覆盖。
+- `core/`：完全业务无关的工作流内核（`kb.py`、`playbook.py`、`preview.py`、`render.py`、`runner.py`）。
+- `knowledge/`：内置 Git 知识库（`rules/`、`contracts/`、`capabilities.json`、`pitfalls.md`）。
+- `playbooks/`：业务无关的通用测试剧本（测试逻辑唯一真源）。
+- `generated_tests/`：由剧本确定性生成的 `xat.BaseCase` 回归脚本（直接入库跑每日回归）。
+- `examples/inventory_demo/`：最小演示服务与基于 `xat.BaseCase` 的可测试性 API 参考实现。
+- `skills/ai-test-workflow/`：可复用的 Agent Skill 与 4 份闭环 Prompt。
+- `docs/architecture.html`：离线可打开的静态 V2 两仓协同架构图与全链路闭环流程图。
+- `.github/workflows/ci.yml`：PR 门禁与每日定时回归流水线样板。
+- `workflow.py`：精简 CLI 入口。
+- `test_workflow.py`：工作流核心不变量与多域可迁移性回归测试。

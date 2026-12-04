@@ -1,0 +1,368 @@
+{
+  "module": "inventory_reserve",
+  "suite_class": "InventoryReserveTests",
+  "base_case_import": "from examples.inventory_demo.api import InventoryCase",
+  "base_case_class": "InventoryCase",
+  "default_tags": [
+    "inventory",
+    "regression"
+  ],
+  "cases": [
+    {
+      "id": "C01",
+      "title": "库存充足时成功预留并扣减库存、创建 1 条记录",
+      "kb_refs": ["R02"],
+      "tags": ["smoke"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 5},
+          "save_as": "sku",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": 2, "request_id": "$ns:req"},
+          "expect_resp": {"eq": {"code": "OK"}, "not_null": ["reservation_id"], "validate_contract": true},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 3},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 1}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C02",
+      "title": "库存不足时拒绝且不产生扣库存或脏记录副作用",
+      "kb_refs": ["R02"],
+      "tags": ["negative"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 1},
+          "save_as": "sku",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": 2, "request_id": "$ns:req"},
+          "expect_resp": {"eq": {"code": "INSUFFICIENT_STOCK"}, "is_null": ["reservation_id"], "validate_contract": true},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 1},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C03",
+      "title": "零数量被拒绝且无副作用",
+      "kb_refs": ["R01"],
+      "tags": ["negative"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 5},
+          "save_as": "sku",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": 0, "request_id": "$ns:req"},
+          "expect_resp": {"eq": {"code": "INVALID_QUANTITY"}, "is_null": ["reservation_id"]},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 5},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C04",
+      "title": "相同请求重复提交复用原预留编号且不重复扣减",
+      "kb_refs": ["R03"],
+      "tags": ["idempotency", "smoke"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 5},
+          "save_as": "sku",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": 2, "request_id": "$ns:same"},
+          "save_as": "first",
+          "expect_resp": {"eq": {"code": "OK"}, "not_null": ["reservation_id"]},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 3},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 1}
+          ]
+        },
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": 2, "request_id": "$ns:same"},
+          "expect_resp": {"eq": {"code": "OK", "reservation_id": "$first.reservation_id"}},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 3},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 1}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C05",
+      "title": "同请求编号改变数量返回幂等冲突并保留原记录",
+      "kb_refs": ["R04"],
+      "tags": ["idempotency", "negative"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 5},
+          "save_as": "sku",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": 2, "request_id": "$ns:conflict-qty"},
+          "expect_resp": {"eq": {"code": "OK"}, "not_null": ["reservation_id"]},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 3}
+          ]
+        },
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": 1, "request_id": "$ns:conflict-qty"},
+          "expect_resp": {"eq": {"code": "IDEMPOTENCY_CONFLICT"}, "is_null": ["reservation_id"]},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 3},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 1}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C06",
+      "title": "库存恰好等于申请数量时成功扣减至 0",
+      "kb_refs": ["R02"],
+      "tags": ["boundary"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 2},
+          "save_as": "sku",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": 2, "request_id": "$ns:exact"},
+          "expect_resp": {"eq": {"code": "OK"}, "not_null": ["reservation_id"]},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 0},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 1}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C07",
+      "title": "负数数量被拒绝",
+      "kb_refs": ["R01"],
+      "tags": ["negative"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 5},
+          "save_as": "sku",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": -1, "request_id": "$ns:neg"},
+          "expect_resp": {"eq": {"code": "INVALID_QUANTITY"}, "is_null": ["reservation_id"]},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 5},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C08",
+      "title": "布尔数量被拒绝（不被当作整数 1）",
+      "kb_refs": ["R01"],
+      "tags": ["negative"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 5},
+          "save_as": "sku",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": true, "request_id": "$ns:bool"},
+          "strict": false,
+          "expect_resp": {"eq": {"code": "INVALID_QUANTITY"}, "is_null": ["reservation_id"]},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 5},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C09",
+      "title": "小数数量被拒绝",
+      "kb_refs": ["R01"],
+      "tags": ["negative"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 5},
+          "save_as": "sku",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": 1.5, "request_id": "$ns:float"},
+          "strict": false,
+          "expect_resp": {"eq": {"code": "INVALID_QUANTITY"}, "is_null": ["reservation_id"]},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 5},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C10",
+      "title": "字符串数量透传至服务端并被拒绝",
+      "kb_refs": ["R01"],
+      "tags": ["negative"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 5},
+          "save_as": "sku",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku", "quantity": "2", "request_id": "$ns:str"},
+          "strict": false,
+          "expect_resp": {"eq": {"code": "INVALID_QUANTITY"}, "is_null": ["reservation_id"]},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku"}, "eq": 5},
+            {"cap": "count_reservations", "args": {"sku": "$sku"}, "eq": 0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C11",
+      "title": "同请求编号携带不同商品返回幂等冲突且两商品库存均无误扣",
+      "kb_refs": ["R04"],
+      "tags": ["idempotency", "negative"],
+      "required_caps": ["create_item", "reserve_raw", "read_stock", "count_reservations", "delete_item"],
+      "status": "ready",
+      "blocked_reason": "",
+      "setup": [
+        {
+          "cap": "create_item",
+          "args": {"stock": 5},
+          "save_as": "sku1",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku1"}}
+        },
+        {
+          "cap": "create_item",
+          "args": {"stock": 4},
+          "save_as": "sku2",
+          "cleanup": {"cap": "delete_item", "args": {"sku": "$sku2"}}
+        }
+      ],
+      "steps": [
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku1", "quantity": 2, "request_id": "$ns:conflict-sku"},
+          "expect_resp": {"eq": {"code": "OK"}, "not_null": ["reservation_id"]}
+        },
+        {
+          "op": "reserve_raw",
+          "contract": "inventory.reserve",
+          "req_patch": {"sku": "$sku2", "quantity": 2, "request_id": "$ns:conflict-sku"},
+          "expect_resp": {"eq": {"code": "IDEMPOTENCY_CONFLICT"}, "is_null": ["reservation_id"]},
+          "expect_state": [
+            {"cap": "read_stock", "args": {"sku": "$sku1"}, "eq": 3},
+            {"cap": "read_stock", "args": {"sku": "$sku2"}, "eq": 4},
+            {"cap": "count_reservations", "args": {"sku": "$sku1"}, "eq": 1},
+            {"cap": "count_reservations", "args": {"sku": "$sku2"}, "eq": 0}
+          ]
+        }
+      ]
+    }
+  ]
+}
