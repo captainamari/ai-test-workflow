@@ -79,10 +79,10 @@ def evaluate_gate(
 
     failed_digest = [
         {
-            "playbook_id": c.meta.get("playbook_id"),
+            "playbook_id": c.meta.get("playbook_id") if c.meta else None,
             "case_id": c.case_id,
             "state": c.state.name if c.state is not None else None,
-            "kb_refs": list(c.meta.get("kb_refs") or []),
+            "kb_refs": list(c.meta.get("kb_refs") or []) if c.meta else [],
             "issue_codes": [issue.code for issue in c.issues],
             "http_exchange_count": len(c.http_exchanges),
         }
