@@ -1,7 +1,7 @@
-"""AI Test Workflow V2 核心不变量、xat 集成与跨业务域可迁移性回归测试。"""
+"""AI Test Workflow V2 核心不变量、xat 0.8.0 (pytest) 集成与跨业务域可迁移性回归测试。"""
 from __future__ import annotations
 
-import copy
+import contextlib
 import io
 import json
 import os
@@ -61,7 +61,6 @@ class WorkflowV2Tests(unittest.TestCase):
             validate_playbooks(load_kb(self.kb_dir), load_playbooks(self.pb_dir))
 
     def test_per_case_capability_check_only_blocks_dependent_cases(self):
-        # 仅把 count_reservations 设为不可用；不依赖它的用例应保持合法，依赖它的 ready 用例应报错
         caps_path = self.kb_dir / "capabilities.json"
         caps = json.loads(caps_path.read_text(encoding="utf-8"))
         caps["count_reservations"]["available"] = False
@@ -70,7 +69,6 @@ class WorkflowV2Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "count_reservations"):
             validate_playbooks(load_kb(self.kb_dir), load_playbooks(self.pb_dir))
 
-        # 若用例仅声明不依赖 count_reservations 的能力子集，其余用例标记 blocked，则校验通过
         def adjust(data):
             for idx, case in enumerate(data["cases"]):
                 if idx == 0:
@@ -85,16 +83,24 @@ class WorkflowV2Tests(unittest.TestCase):
         self.assertEqual(summary["ready"], 1)
         self.assertEqual(len(summary["blocked"]), 10)
 
-    def test_contract_validation_catches_typo_and_supports_omit_and_strict_false(self):
+    def test_contract_validation_catches_typo_and_strict_type_mismatch(self):
+        # 1) 字段拼写错误被 strict=True 拦截
         self.edit_playbook(lambda d: d["cases"][0]["steps"][0]["req_patch"].update(bad_field=1))
         with self.assertRaisesRegex(ValueError, "契约校验失败"):
             validate_playbooks(load_kb(self.kb_dir), load_playbooks(self.pb_dir))
 
-        # strict=False 允许负向未声明字段；$OMIT 允许负向移除必填字段
-        def allow_negative(data):
+        # 2) xat 0.8.0 strict=True 拦截标量类型不匹配（例如 int 字段传入字符串）
+        shutil.copyfile(w.ROOT / "playbooks" / "inventory_reserve.json", self.pb_dir / "inventory_reserve.json")
+        self.edit_playbook(lambda d: d["cases"][0]["steps"][0]["req_patch"].update(quantity="2"))
+        with self.assertRaisesRegex(ValueError, "契约校验失败.*类型不匹配"):
+            validate_playbooks(load_kb(self.kb_dir), load_playbooks(self.pb_dir))
+
+        # 3) strict=False 允许负向非法类型；$OMIT 允许负向移除必填字段；$var 占位符允许赋给数值字段
+        def allow_negative_and_var(data):
             data["cases"][0]["steps"][0]["strict"] = False
+            data["cases"][1]["steps"][0]["req_patch"]["quantity"] = "$dynamic_qty"
             data["cases"][2]["steps"][0]["req_patch"]["quantity"] = "$OMIT"
-        self.edit_playbook(allow_negative)
+        self.edit_playbook(allow_negative_and_var)
         validate_playbooks(load_kb(self.kb_dir), load_playbooks(self.pb_dir))
 
     def test_render_check_detects_manual_drift_without_local_hash_chain(self):
@@ -104,13 +110,12 @@ class WorkflowV2Tests(unittest.TestCase):
         files = render_all(suites, self.out_dir, check=False)
         render_all(suites, self.out_dir, check=True)
 
-        # 私自手改生成的测试脚本必须被 render --check 拦下
         target = files[0]
         target.write_text(target.read_text(encoding="utf-8") + "\n# manual tamper\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "不一致"):
             render_all(suites, self.out_dir, check=True)
 
-    def test_blocked_case_prevents_complete_delivery_via_xat(self):
+    def test_blocked_case_prevents_complete_delivery_and_marker_filter_via_xat(self):
         def block_one(data):
             data["cases"][0].update(status="blocked", blocked_reason="等待研发补充可测试性 API", setup=[], steps=[])
         self.edit_playbook(block_one)
@@ -123,29 +128,51 @@ class WorkflowV2Tests(unittest.TestCase):
             old = os.environ.get("WORKFLOW_DEMO_URL")
             os.environ["WORKFLOW_DEMO_URL"] = url
             try:
-                report = execute_workflow(
-                    repo_root=w.ROOT,
-                    kb=kb,
-                    suites=suites,
-                    generated_dir=self.out_dir,
-                    reports_dir=self.reports_dir,
-                    concurrent=2,
-                    stream=io.StringIO(),
-                )
+                sink = io.StringIO()
+                with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+                    report = execute_workflow(
+                        repo_root=w.ROOT,
+                        kb=kb,
+                        suites=suites,
+                        generated_dir=self.out_dir,
+                        reports_dir=self.reports_dir,
+                        workers=2,
+                        http_log="off",
+                        extra_args=["-q"],
+                    )
+                    # 同时验证 xat 0.8.0 原生布尔 marker 过滤（pytestmark + @case_meta 联合标签）
+                    filtered = execute_workflow(
+                        repo_root=w.ROOT,
+                        kb=kb,
+                        suites=suites,
+                        generated_dir=self.out_dir,
+                        reports_dir=self.reports_dir,
+                        marker="inventory and smoke",
+                        http_log="off",
+                        extra_args=["-q"],
+                    )
             finally:
                 if old is None:
                     os.environ.pop("WORKFLOW_DEMO_URL", None)
                 else:
                     os.environ["WORKFLOW_DEMO_URL"] = old
 
+        self.assertEqual(report["schema_version"], 3)
         self.assertEqual(report["status"], "blocked")
         self.assertFalse(report["complete"])
         self.assertEqual(report["passed"], 10)
+        self.assertEqual(report["xat_counts"]["passed"], 10)
+        self.assertEqual(report["xat_counts"]["assert_error"], 0)
         self.assertEqual(len(report["blocked"]), 1)
 
-    @unittest.skipUnless(shutil.which('git') is not None, 'Requires git CLI')
+        # C01 被 blocked，仅剩 C04 拥有 smoke 标签
+        xat_filtered = RunResult.from_dict(json.loads(Path(filtered["xat_report"]).read_text(encoding="utf-8")))
+        self.assertEqual(xat_filtered.counts["total"], 1)
+        self.assertEqual(xat_filtered.cases[0].meta["playbook_id"], "C04")
+        self.assertEqual(xat_filtered.cases[0].state, CaseRunState.SUCCESS)
+
+    @unittest.skipUnless(shutil.which("git") is not None, "Requires git CLI")
     def test_git_impact_detects_stale_playbooks_and_preview_marks_them(self):
-        # 在临时独立 Git 仓库中模拟“修改 R03 规则” → impact 精准标出 C04 为 stale
         repo = self.base / "mini_repo"
         shutil.copytree(self.kb_dir, repo / "knowledge")
         shutil.copytree(self.pb_dir, repo / "playbooks")
@@ -155,7 +182,6 @@ class WorkflowV2Tests(unittest.TestCase):
         subprocess.run(["git", "add", "."], cwd=repo, check=True)
         subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=repo, check=True)
 
-        # 修改 R03 规则文件
         r03 = repo / "knowledge" / "rules" / "R03-idempotent-replay.md"
         r03.write_text(r03.read_text(encoding="utf-8") + "\n补充：幂等窗口 24 小时。\n", encoding="utf-8")
 
@@ -170,8 +196,8 @@ class WorkflowV2Tests(unittest.TestCase):
         self.assertIn("PIT-001", md)
         self.assertIn("C11", md)
 
-    def test_core_engine_migrates_to_unrelated_async_domain_without_code_changes(self):
-        """证明 core/ 内核一行不改即可校验并编译完全无关的异步订单域（含 wait_until 与 OMIT）。"""
+    def test_core_engine_migrates_to_unrelated_async_domain_with_conftest_fixture(self):
+        """证明 core/ 内核一行不改即可校验并编译无关的异步订单域（含 conftest api_fixture、wait_until 与 OMIT）。"""
         other_kb = self.base / "orders_kb"
         (other_kb / "rules").mkdir(parents=True)
         (other_kb / "contracts").mkdir(parents=True)
@@ -195,9 +221,8 @@ class WorkflowV2Tests(unittest.TestCase):
         (other_pb / "orders.json").write_text(
             json.dumps({
                 "module": "orders_async",
-                "suite_class": "OrdersAsyncTests",
-                "base_case_import": "from team_orders.api import OrderBaseCase",
-                "base_case_class": "OrderBaseCase",
+                "api_fixture": "order_api",
+                "default_tags": ["orders"],
                 "cases": [
                     {
                         "id": "ORD-C01",
@@ -237,8 +262,9 @@ class WorkflowV2Tests(unittest.TestCase):
         rendered_files = render_all(suites, out, check=False)
         code = rendered_files[0].read_text(encoding="utf-8")
         self.assertIn("from xat import case_meta, wait_until", code)
-        self.assertIn("class OrdersAsyncTests(OrderBaseCase):", code)
-        self.assertIn("wait_until(lambda: self.call_cap('query_order_status'", code)
+        self.assertIn("pytestmark = case_meta(tags=('orders',))", code)
+        self.assertIn("def test_ORD_C01(order_api):", code)
+        self.assertIn("wait_until(lambda: order_api.call_cap('query_order_status'", code)
 
     def test_committed_repo_artifacts_pass_check_and_render_guard(self):
         kb = load_kb(w.ROOT / "knowledge")

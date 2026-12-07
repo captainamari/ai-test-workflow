@@ -1,17 +1,22 @@
-# V2 Artifact Formats & Commands
+# V2 Artifact Formats & Commands (xat 0.8.0 / pytest)
 
 All commands run from repository root. Optional global flags `--kb-dir`, `--playbooks-dir`, `--out-dir`, `--reports-dir` allow pointing to an external Git knowledge base or custom directories.
 
 ## 1. Built-in Knowledge Base (`knowledge/`)
 
 - `knowledge/rules/*.md`: Markdown with simple front matter (`id`, `title`, `scope`, `status: active|deprecated`, optional `revision`, `source`, `supersedes`).
-- `knowledge/contracts/*.json`: Shared `xat.JsonTemplateProvider` format (`{module: {api: {method, path, request, response_required, ...}}}`).
+- `knowledge/contracts/*.json`: Shared `xat 0.8.0` `JsonTemplateProvider` format (`{module: {api: {method, path, request, request_types?, response_required?, response_types?, response_schema?, ...}}}`).
 - `knowledge/capabilities.json`: Team's Python testability API registry (`available: bool`, `kind: setup|action|observe|cleanup`, `method`, `purpose`, optional `contract`).
 - `knowledge/pitfalls.md`: Numbered lessons learned (`## PIT-001: ...`) accumulated from failed test triage. Always read before generating playbooks.
 
 ## 2. Domain-Agnostic Playbooks (`playbooks/*.json`)
 
-Root fields: `module`, `suite_class`, `base_case_import`, `base_case_class`, optional `default_tags`, and `cases` (1..200 items).
+Root fields:
+- Required: `module` (identifier), `cases` (1..200 items).
+- API binding (choose one):
+  - Self-contained factory mode: `api_import` (e.g. `"from examples.inventory_demo.api import InventoryAPI"`) + `api_class` (`"InventoryAPI"`), optional `api_fixture` (defaults to `"api"`). Generates a local `@pytest.fixture def api(xat_client): return InventoryAPI(client=xat_client)`.
+  - External `conftest.py` fixture mode: `api_fixture` only (e.g. `"order_api"`). Injects the team's existing pytest fixture directly into every generated test function.
+- Optional: `default_tags` (emitted as module-level `pytestmark = case_meta(tags=...)`).
 
 Each case contains:
 
@@ -20,20 +25,22 @@ Each case contains:
 | `id` | Globally unique case ID (e.g. `C01`, `PB-ORD-001`) |
 | `title` | Clear scenario intention |
 | `kb_refs` | Nonempty list of **active** rule IDs from `knowledge/rules/` |
-| `tags` | Optional list of tags propagated to `@case_meta` (e.g. `["smoke"]`, `["negative"]`) |
+| `tags` | Optional list of tags mapped by `xat` to native `pytest.mark` (supports `-m "smoke and not negative"`) |
 | `required_caps` | Exact subset of capability names this case needs (checked per-case!) |
 | `status` | `"ready"` or `"blocked"` |
 | `blocked_reason` | Empty for `ready`; concrete missing API/fact for `blocked` |
-| `setup` | Setup calls `{cap, args, save_as?, cleanup?: {cap, args}}`; `[]` when `blocked` |
+| `setup` | Setup calls `{cap, args, save_as?, cleanup?: {cap, args}}` (rendered to `cleanup.add(...)`); `[]` when `blocked` |
 | `steps` | 1..12 steps `{op, contract?, req_patch?, args?, strict?, save_as?, expect_resp?, expect_state?}`; `[]` when `blocked` |
 
 Variable interpolation inside `args`, `req_patch`, and assertions:
 - `"$var"` references a saved variable from `setup` or an earlier step;
 - `"$step.field"` accesses a response field;
-- `"$ns:key"` expands to `self.scoped_id("key")` (per-test isolated namespace; identical keys within one case produce identical IDs);
+- `"$ns:key"` expands to `<api_fixture>.scoped_id("key")` (per-test isolated namespace; identical keys within one case produce identical IDs);
 - `"$OMIT"` inside `req_patch` removes a template field (`xat.OMIT`) for missing-required-field negative tests.
 
-`expect_state` supports optional `wait_timeout` (seconds) + `wait_interval` to render `xat.wait_until(...)` for asynchronous eventual consistency.
+Contract strictness: `xat 0.8.0` validates both unknown keys AND scalar/structural types when `strict` is `true` (default). For negative type-mismatch tests (e.g. passing `"2"` or `true` to an `int` field), set `"strict": false`.
+
+`expect_state` supports optional `wait_timeout` (seconds) + `wait_interval` to render `xat.wait_until(...)` (timeout raises `WaitTimeoutError` → `ASSERT_ERROR`).
 
 ## 3. Core Commands
 
@@ -41,18 +48,18 @@ Variable interpolation inside `args`, `req_patch`, and assertions:
 # 1. Inspect knowledge changes vs main/HEAD and locate stale or uncovered playbooks
 python workflow.py impact --base origin/main
 
-# 2. Validate rules, per-case capabilities, and xat contract patches
+# 2. Validate rules, per-case capabilities, and xat 0.8.0 strict contract patches
 python workflow.py check
 
 # 3. Render human-readable Markdown table for PR review
 python workflow.py preview --base origin/main
 
-# 4. Deterministically compile playbooks into xat.BaseCase scripts (committed for daily regression)
+# 4. Deterministically compile playbooks into pure pytest + xat scripts (committed for daily regression)
 python workflow.py render
 python workflow.py render --check   # CI drift guard
 
-# 5. Execute via xat (concurrent + redacted JSON v2 + JUnit XML + blocked delivery check)
-python workflow.py run -c 4
+# 5. Execute via xat 0.8.0 (pytest-xdist workers + boolean -m marker + schema_version=3 JSON + JUnit XML)
+python workflow.py run -n 4 -m "inventory and smoke" --http brief
 
 # 6. Built-in end-to-end verification (baseline + 3 seeded faults)
 python workflow.py demo

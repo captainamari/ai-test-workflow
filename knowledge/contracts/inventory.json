@@ -12,6 +12,13 @@
         "code",
         "reservation_id"
       ],
+      "response_types": {
+        "code": "str",
+        "reservation_id": [
+          "str",
+          "null"
+        ]
+      },
       "business_codes": [
         "OK",
         "INVALID_QUANTITY",

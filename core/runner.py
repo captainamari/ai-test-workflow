@@ -1,4 +1,4 @@
-"""调用 xat.run() 执行已编译回归脚本，合并 blocked 状态与 Git 溯源元数据。"""
+"""调用 xat 0.8.0 (pytest) 执行已编译回归脚本，合并五态归因、blocked 状态与 Git 溯源元数据。"""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -21,12 +21,13 @@ def execute_workflow(
     suites: list[PlaybookSuite],
     generated_dir: Path,
     reports_dir: Path,
-    concurrent: int = 1,
+    workers: int | str | None = None,
     keyword: str | None = None,
-    tags: tuple[str, ...] = (),
-    redact_http: bool = True,
+    marker: str | None = None,
+    timeout: float | None = None,
+    http_log: str = "brief",
+    extra_args: list[str] | tuple[str, ...] = (),
     require_full_rule_coverage: bool = True,
-    stream=None,
 ) -> dict[str, Any]:
     summary = validate_playbooks(kb, suites, require_full_rule_coverage=require_full_rule_coverage)
     render_all(suites, generated_dir, check=True)
@@ -36,22 +37,23 @@ def execute_workflow(
     xat_json_path = reports_dir / f"xat-{run_tag}.json"
     junit_path = reports_dir / f"junit-{run_tag}.xml"
 
+    pytest_extra = ["-o", f"pythonpath={repo_root.resolve()}", *extra_args]
     xat_result = xat_run(
         RunRequest(
             paths=[generated_dir],
-            concurrent=concurrent,
-            http_log="summary",
-            redact_http=redact_http,
+            workers=workers,
+            keyword=keyword,
+            marker=marker,
+            timeout=timeout,
+            http_log=http_log,
             json_report=xat_json_path,
             junit_xml=junit_path,
-            keyword=keyword,
-            tags=tags,
-        ),
-        stream=stream,
+            extra_args=pytest_extra,
+        )
     )
 
     blocked = summary["blocked"]
-    filtered_run = bool(keyword or tags)
+    filtered_run = bool(keyword or marker)
     expected_ready = summary["ready"]
     executed = len(xat_result.cases)
 
@@ -66,7 +68,7 @@ def execute_workflow(
         complete = xat_result.complete and not blocked
 
     workflow_report = {
-        "schema_version": 2,
+        "schema_version": 3,
         "status": status,
         "complete": complete,
         "kb_commit": git_head_commit(repo_root),
@@ -75,6 +77,7 @@ def execute_workflow(
         "executed": executed,
         "passed": len(xat_result.successful_cases),
         "failed": len(xat_result.failed_cases),
+        "xat_counts": dict(xat_result.counts),
         "blocked": blocked,
         "xat_exit_code": xat_result.exit_code,
         "xat_report": str(xat_json_path),

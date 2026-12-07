@@ -21,11 +21,11 @@ OMIT_SENTINEL = "$OMIT"
 class PlaybookSuite:
     path: Path
     module: str
-    suite_class: str
-    base_case_import: str
-    base_case_class: str
+    api_fixture: str
     default_tags: list[str]
     cases: list[dict[str, Any]]
+    api_import: str | None = None
+    api_class: str | None = None
 
 
 def _require(condition: bool, message: str) -> None:
@@ -52,6 +52,25 @@ def _convert_omit(value: Any) -> Any:
     return value
 
 
+def _prepare_static_patch(template: Any, patch: Any) -> Any:
+    """将 $OMIT 转为 OMIT，并用契约样本值替代运行期 $var 占位符，兼容 xat 0.8.0 严格标量类型校验。"""
+    if patch == OMIT_SENTINEL:
+        return OMIT
+    if isinstance(patch, dict) and isinstance(template, dict):
+        prepared: dict[str, Any] = {}
+        for k, v in patch.items():
+            if v == OMIT_SENTINEL:
+                prepared[k] = OMIT
+            elif isinstance(v, str) and v.startswith("$") and len(v) > 1 and k in template:
+                prepared[k] = template[k]
+            elif isinstance(v, dict) and isinstance(template.get(k), dict):
+                prepared[k] = _prepare_static_patch(template[k], v)
+            else:
+                prepared[k] = _convert_omit(v)
+        return prepared
+    return _convert_omit(patch)
+
+
 def load_playbooks(playbooks_dir: Path) -> list[PlaybookSuite]:
     playbooks_dir = playbooks_dir.resolve()
     _require(playbooks_dir.is_dir(), f"剧本目录不存在：{playbooks_dir}")
@@ -63,18 +82,31 @@ def load_playbooks(playbooks_dir: Path) -> list[PlaybookSuite]:
         raw = read_json_strict(path)
         _exact_fields(
             raw,
-            {"module", "suite_class", "base_case_import", "base_case_class", "cases"},
-            {"default_tags"},
+            {"module", "cases"},
+            {"api_import", "api_class", "api_fixture", "default_tags"},
             path.name,
         )
         _require(isinstance(raw["module"], str) and IDENT_RE.fullmatch(raw["module"]) is not None,
                  f"{path.name}: 无效的 module 标识")
-        _require(isinstance(raw["suite_class"], str) and CLASS_RE.fullmatch(raw["suite_class"]) is not None,
-                 f"{path.name}: 无效的 suite_class 类名")
-        _require(isinstance(raw["base_case_import"], str) and bool(raw["base_case_import"].strip()),
-                 f"{path.name}: base_case_import 不能为空")
-        _require(isinstance(raw["base_case_class"], str) and CLASS_RE.fullmatch(raw["base_case_class"]) is not None,
-                 f"{path.name}: 无效的 base_case_class")
+
+        api_import = raw.get("api_import")
+        api_class = raw.get("api_class")
+        api_fixture = raw.get("api_fixture")
+
+        if api_import is not None or api_class is not None:
+            _require(isinstance(api_import, str) and bool(api_import.strip()),
+                     f"{path.name}: 使用本地工厂模式时 api_import 不能为空")
+            _require(isinstance(api_class, str) and CLASS_RE.fullmatch(api_class) is not None,
+                     f"{path.name}: 无效的 api_class 类名")
+            api_import = api_import.strip()
+            fixture_name = api_fixture if api_fixture is not None else "api"
+            _require(isinstance(fixture_name, str) and IDENT_RE.fullmatch(fixture_name) is not None,
+                     f"{path.name}: 无效的 api_fixture 名称")
+        else:
+            _require(isinstance(api_fixture, str) and IDENT_RE.fullmatch(api_fixture) is not None,
+                     f"{path.name}: 必须指定 api_import + api_class，或指定外部 conftest 的 api_fixture")
+            fixture_name = api_fixture
+
         tags = raw.get("default_tags", [])
         _require(isinstance(tags, list) and all(isinstance(t, str) and t.strip() for t in tags),
                  f"{path.name}: default_tags 必须是非空字符串列表")
@@ -84,11 +116,11 @@ def load_playbooks(playbooks_dir: Path) -> list[PlaybookSuite]:
             PlaybookSuite(
                 path=path,
                 module=raw["module"],
-                suite_class=raw["suite_class"],
-                base_case_import=raw["base_case_import"].strip(),
-                base_case_class=raw["base_case_class"],
+                api_fixture=fixture_name,
                 default_tags=list(tags),
                 cases=raw["cases"],
+                api_import=api_import,
+                api_class=api_class,
             )
         )
     return suites
@@ -193,7 +225,7 @@ def validate_playbooks(kb: KnowledgeBase, suites: list[PlaybookSuite], *, requir
                     _require(isinstance(step["save_as"], str) and IDENT_RE.fullmatch(step["save_as"]) is not None,
                              f"{stw}: 无效的 save_as 变量名")
 
-                # 契约静态核验：与 xat.JsonTemplateProvider 共享同一份契约！
+                # 契约静态核验：与 xat 0.8.0 JsonTemplateProvider 共享同一份契约与强类型检查！
                 if step.get("contract"):
                     contract_ref = step["contract"]
                     _require(isinstance(contract_ref, str) and "." in contract_ref,
@@ -203,7 +235,9 @@ def validate_playbooks(kb: KnowledgeBase, suites: list[PlaybookSuite], *, requir
                     if patch is not None:
                         _require(isinstance(patch, dict), f"{stw}: req_patch 必须是字典")
                     try:
-                        kb.contracts.build_request(mod, api, _convert_omit(patch), strict=strict)
+                        spec = kb.contracts.get_spec(mod, api)
+                        static_patch = _prepare_static_patch(spec["request"], patch) if patch is not None else None
+                        kb.contracts.build_request(mod, api, static_patch, strict=strict)
                     except ContractError as exc:
                         raise ValueError(f"{stw}: 契约校验失败：{exc}") from None
 

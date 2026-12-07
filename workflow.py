@@ -1,7 +1,8 @@
-"""AI Test Workflow V2：Git 知识库驱动 + 通用剧本 + xat 契约测试骨架渲染与执行。"""
+"""AI Test Workflow V2：Git 知识库驱动 + 通用剧本 + xat 0.8.0 (pytest) 回归脚本渲染与执行。"""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -28,8 +29,20 @@ def _resolve_paths(args):
     return kb_dir, playbooks_dir, out_dir, reports_dir
 
 
+def _parse_workers(value: str) -> int | str:
+    if value in ("auto", "logical"):
+        return value
+    try:
+        num = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("并发数必须是正整数、0、auto 或 logical") from exc
+    if num < 0:
+        raise argparse.ArgumentTypeError("并发数不能为负数")
+    return num
+
+
 def run_demo(*, kb_dir: Path, playbooks_dir: Path, out_dir: Path) -> int:
-    """运行内置库存示例闭环：先确保脚本与剧本一致，再用 xat 并发验证基线与 3 种故障注入。"""
+    """运行内置库存示例闭环：校验剧本、编译 pytest 脚本，并用 xat 0.8.0 (xdist) 验证基线与 3 种故障注入。"""
     from examples.inventory_demo.service import serve
 
     kb = load_kb(kb_dir)
@@ -45,16 +58,18 @@ def run_demo(*, kb_dir: Path, playbooks_dir: Path, out_dir: Path) -> int:
                 old = os.environ.get("WORKFLOW_DEMO_URL")
                 os.environ["WORKFLOW_DEMO_URL"] = url
                 try:
-                    report = execute_workflow(
-                        repo_root=ROOT,
-                        kb=kb,
-                        suites=suites,
-                        generated_dir=out_dir,
-                        reports_dir=reports_dir,
-                        concurrent=2,
-                        redact_http=True,
-                        stream=io.StringIO(),
-                    )
+                    sink = io.StringIO()
+                    with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+                        report = execute_workflow(
+                            repo_root=ROOT,
+                            kb=kb,
+                            suites=suites,
+                            generated_dir=out_dir,
+                            reports_dir=reports_dir,
+                            workers=2,
+                            http_log="off",
+                            extra_args=["-q"],
+                        )
                 finally:
                     if old is None:
                         os.environ.pop("WORKFLOW_DEMO_URL", None)
@@ -66,7 +81,9 @@ def run_demo(*, kb_dir: Path, playbooks_dir: Path, out_dir: Path) -> int:
         baseline, base_xat = run_with_fault("none")
         if baseline["status"] != "passed" or not baseline["complete"]:
             raise ValueError(f"基线验收未通过：{baseline}")
-        print(f"[demo] baseline: PASSED ({baseline['passed']}/{baseline['planned']} via xat)")
+        if base_xat.counts["passed"] != baseline["planned"]:
+            raise ValueError(f"基线通过数不符：{base_xat.counts}")
+        print(f"[demo] baseline: PASSED ({baseline['passed']}/{baseline['planned']} via xat 0.8.0 pytest+xdist)")
 
         for fault in ("reject-writes", "double-reserve", "missing-record"):
             report, xat_report = run_with_fault(fault)
@@ -75,18 +92,19 @@ def run_demo(*, kb_dir: Path, playbooks_dir: Path, out_dir: Path) -> int:
                 raise ValueError(f"注入故障 {fault} 未被断言检出")
             if any(c.state != CaseRunState.ASSERT_ERROR for c in failed):
                 raise ValueError(f"注入故障 {fault} 出现非业务断言错误：{[c.state.name for c in failed]}")
-            # 验证失败用例均带有 @case_meta 与脱敏 HTTP 现场，供 AI 诊断消费
+            for bucket in ("connect_error", "script_error", "system_error"):
+                if xat_report.counts[bucket] != 0:
+                    raise ValueError(f"注入故障 {fault} 出现非预期五态计数：{xat_report.counts}")
+            # 验证失败用例均带有 @case_meta 与原样 HTTP 现场抓包，供 AI 诊断消费
             for case in failed:
                 if not case.meta.get("playbook_id") or not case.meta.get("kb_refs"):
                     raise ValueError(f"失败用例缺少 @case_meta：{case.case_id}")
                 if not case.http_exchanges:
-                    raise ValueError(f"失败用例缺少脱敏 HTTP 诊断摘要：{case.case_id}")
-                if "demo-test-token" in json.dumps(case.http_exchanges, ensure_ascii=False):
-                    raise ValueError("失败 HTTP 摘要未脱敏 Authorization 凭证")
-            hit_ids = [c.meta["playbook_id"] for c in failed]
-            print(f"[demo] fault={fault}: DETECTED by ASSERT_ERROR on {hit_ids} (redacted HTTP attached)")
+                    raise ValueError(f"失败用例缺少 HTTP 诊断现场：{case.case_id}")
+            hit_ids = sorted(c.meta["playbook_id"] for c in failed)
+            print(f"[demo] fault={fault}: DETECTED by ASSERT_ERROR on {hit_ids} (HTTP exchanges attached)")
 
-    print("Demo verified via xat 0.7.0 (baseline passed + 3/3 seeded defects caught by assertions).")
+    print("Demo verified via xat 0.8.0 (pytest + xdist; baseline passed + 3/3 seeded defects caught as ASSERT_ERROR).")
     return 0
 
 
@@ -94,11 +112,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kb-dir", default=str(ROOT / "knowledge"), help="知识库目录（默认内置 ./knowledge，可指向外部 Git 知识库）")
     parser.add_argument("--playbooks-dir", default=str(ROOT / "playbooks"), help="测试剧本目录（默认 ./playbooks）")
-    parser.add_argument("--out-dir", default=str(ROOT / "generated_tests"), help="生成的 xat 回归脚本目录（默认 ./generated_tests）")
+    parser.add_argument("--out-dir", default=str(ROOT / "generated_tests"), help="生成的 pytest+xat 回归脚本目录（默认 ./generated_tests）")
     parser.add_argument("--reports-dir", default=str(ROOT / "reports"), help="执行报告目录（默认 ./reports）")
 
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("demo", help="通过 xat 跑通基线与 3 种故障注入自证闭环")
+    sub.add_parser("demo", help="通过 xat 0.8.0 (pytest+xdist) 跑通基线与 3 种故障注入自证闭环")
 
     p_impact = sub.add_parser("impact", help="基于 git diff 分析知识库变更对剧本的影响")
     p_impact.add_argument("--base", default=None, help="对比的 Git 基准提交或分支（如 origin/main）")
@@ -110,14 +128,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_preview.add_argument("--base", default=None, help="可选 Git 基准提交，用于在表中标注 STALE 过期剧本")
     p_preview.add_argument("--output", default=None, help="可选将评审表写入指定 Markdown 文件")
 
-    p_render = sub.add_parser("render", help="将审定剧本确定性编译为 xat.BaseCase 回归脚本")
+    p_render = sub.add_parser("render", help="将审定剧本确定性编译为纯函数式 pytest + xat 回归脚本")
     p_render.add_argument("--check", action="store_true", help="CI 漂移校验模式：检查入库脚本与剧本是否完全一致")
 
-    p_run = sub.add_parser("run", help="校验并通过 xat 并发执行生成的回归脚本")
-    p_run.add_argument("-c", "--concurrent", type=int, default=1, help="xat 方法级并发数（默认 1）")
-    p_run.add_argument("-k", "--keyword", default=None, help="按用例名或 playbook_id 过滤执行")
-    p_run.add_argument("--tag", action="append", default=[], help="按 @case_meta 标签过滤执行")
-    p_run.add_argument("--no-redact", action="store_true", help="关闭控制台 HTTP 日志脱敏（报告仍保持脱敏）")
+    p_run = sub.add_parser("run", help="校验并通过 xat 0.8.0 (pytest) 执行生成的回归脚本")
+    p_run.add_argument("-n", "--workers", type=_parse_workers, default=None, help="并发进程数（如 4 / auto；默认串行）")
+    p_run.add_argument("-k", "--keyword", default=None, help="按用例名或 playbook_id 布尔表达式过滤执行")
+    p_run.add_argument("-m", "--marker", default=None, help="按 @case_meta 标签布尔表达式过滤执行（如 'smoke and not negative'）")
+    p_run.add_argument("-t", "--timeout", type=float, default=None, help="单用例超时秒数（映射到 pytest-timeout）")
+    p_run.add_argument("--http", choices=("full", "brief", "off"), default="brief", help="控制台 HTTP 日志档位（默认 brief）")
     return parser
 
 
@@ -159,28 +178,24 @@ def main(argv=None) -> int:
         return 0
 
     if args.command == "run":
-        tags = []
-        for raw in args.tag:
-            for item in raw.split(","):
-                item = item.strip()
-                if item and item not in tags:
-                    tags.append(item)
         report = execute_workflow(
             repo_root=ROOT,
             kb=kb,
             suites=suites,
             generated_dir=out_dir,
             reports_dir=reports_dir,
-            concurrent=args.concurrent,
+            workers=args.workers,
             keyword=args.keyword,
-            tags=tuple(tags),
-            redact_http=not args.no_redact,
+            marker=args.marker,
+            timeout=args.timeout,
+            http_log=args.http,
         )
         print(json.dumps({
             "status": report["status"],
             "complete": report["complete"],
             "passed": report["passed"],
             "failed": report["failed"],
+            "xat_counts": report["xat_counts"],
             "blocked": len(report["blocked"]),
             "xat_report": report["xat_report"],
             "junit_xml": report["junit_xml"],
