@@ -1,8 +1,8 @@
 # Prompt 3 — Diagnose Failure & Feed Back to Knowledge Base (执行/每日回归失败 → 五态诊断与知识反哺)
 
-你正在分析一次 `workflow.py run` 或每日定时回归（`xatrun generated_tests` / `pytest generated_tests`）的失败报告。
+你正在分析一次验收执行或每日定时回归（`xatrun generated_tests` / `pytest generated_tests`）的失败报告。
 
-1. 读取用户指定的 `xat` `schema_version=3` JSON 报告（以及对应的 `workflow-*.json`、`playbooks/*.json` 和 `knowledge/`）。
+1. 读取用户指定的 `xat` `schema_version=3` JSON 报告（以及可选的 `workflow.py gate` 汇总 JSON、`playbooks/*.json` 和 `knowledge/`）。
 2. 利用 `xat 0.8.0` 按责任主体预分类的新五态与结构化现场逐条分析失败用例：
    - 查看 `case.state` 与 `case.issues[].code`：
      - **`ASSERT_ERROR`**（`assertion_failed` / `response_contract_error` / `wait_timeout` / `xpass`）→ 聚焦**服务端业务/契约 Bug** 或 **剧本预期推导错误**；

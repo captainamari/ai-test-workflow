@@ -1,6 +1,6 @@
 # V2 Artifact Formats & Commands (xat 0.8.0 / pytest)
 
-All commands run from repository root. Optional global flags `--kb-dir`, `--playbooks-dir`, `--out-dir`, `--reports-dir` allow pointing to an external Git knowledge base or custom directories.
+All commands run from repository root. Optional global flags `--kb-dir`, `--playbooks-dir`, `--out-dir` allow pointing to an external Git knowledge base or custom directories.
 
 ## 1. Built-in Knowledge Base (`knowledge/`)
 
@@ -58,11 +58,16 @@ python workflow.py preview --base origin/main
 python workflow.py render
 python workflow.py render --check   # CI drift guard
 
-# 5. Execute via xat 0.8.0 (pytest-xdist workers + boolean -m marker + schema_version=3 JSON + JUnit XML)
-python workflow.py run -n 4 -m "inventory and smoke" --http brief
+# 5. Execute directly via xatrun / pytest (zero workflow wrapper; all native pytest flags supported)
+xatrun generated_tests -n 4 -m regression -o reports/xat.json --xat-junit reports/junit.xml
+pytest generated_tests -n 4 -m "inventory and smoke" --xat-out reports/smoke.json
 
-# 6. Built-in end-to-end verification (baseline + 3 seeded faults)
+# 6. Post-execution delivery gate (checks drift, missing ready cases, blocked list, and five-state counts)
+python workflow.py gate reports/xat.json --output reports/gate.json
+python workflow.py gate reports/smoke.json --filtered   # subset pass check (keeps complete=false)
+
+# 7. Built-in end-to-end verification (direct xat + gate on baseline & 3 seeded faults)
 python workflow.py demo
 ```
 
-Exit codes: `0` complete pass; `1` test failure or incomplete (`blocked`) delivery; `2` validation, contract, or script drift error.
+Exit codes: `0` check/gate passed; `1` `gate` detected test failure, missing ready cases, or incomplete (`blocked`) delivery; `2` validation, contract, report format, or script drift error.

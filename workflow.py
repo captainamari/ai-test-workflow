@@ -1,4 +1,10 @@
-"""AI Test Workflow V2：Git 知识库驱动 + 通用剧本 + xat 0.8.0 (pytest) 回归脚本渲染与执行。"""
+"""AI Test Workflow V2：Git 知识库驱动 + 通用剧本编排 + xat 0.8.0 (pytest) 编译与交付门禁。
+
+职责边界：
+- 执行前：impact / check / preview / render（由本 CLI 编排）
+- 执行期：直接用 xatrun generated_tests 或原生 pytest generated_tests（零冗余封装层）
+- 执行后：gate <xat-report.json>（结合知识库、render 防漂移与 blocked 规则做交付门禁）
+"""
 from __future__ import annotations
 
 import argparse
@@ -10,13 +16,13 @@ from pathlib import Path
 import sys
 import tempfile
 
-from xat import CaseRunState, RunResult
+from xat import CaseRunState, RunRequest, RunResult, run as xat_run
 
+from core.gate import evaluate_gate
 from core.kb import load_kb
 from core.playbook import analyze_impact, load_playbooks, validate_playbooks
 from core.preview import render_preview_markdown
 from core.render import render_all
-from core.runner import execute_workflow
 
 ROOT = Path(__file__).resolve().parent
 
@@ -25,24 +31,11 @@ def _resolve_paths(args):
     kb_dir = Path(args.kb_dir).resolve()
     playbooks_dir = Path(args.playbooks_dir).resolve()
     out_dir = Path(args.out_dir).resolve()
-    reports_dir = Path(args.reports_dir).resolve()
-    return kb_dir, playbooks_dir, out_dir, reports_dir
-
-
-def _parse_workers(value: str) -> int | str:
-    if value in ("auto", "logical"):
-        return value
-    try:
-        num = int(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError("并发数必须是正整数、0、auto 或 logical") from exc
-    if num < 0:
-        raise argparse.ArgumentTypeError("并发数不能为负数")
-    return num
+    return kb_dir, playbooks_dir, out_dir
 
 
 def run_demo(*, kb_dir: Path, playbooks_dir: Path, out_dir: Path) -> int:
-    """运行内置库存示例闭环：校验剧本、编译 pytest 脚本，并用 xat 0.8.0 (xdist) 验证基线与 3 种故障注入。"""
+    """运行内置库存示例闭环：校验剧本、编译 pytest 脚本，直接调用 xat 执行并用 gate 验收基线与 3 种故障注入。"""
     from examples.inventory_demo.service import serve
 
     kb = load_kb(kb_dir)
@@ -54,41 +47,48 @@ def run_demo(*, kb_dir: Path, playbooks_dir: Path, out_dir: Path) -> int:
         reports_dir = Path(tmp_reports)
 
         def run_with_fault(fault: str) -> tuple[dict, RunResult]:
+            xat_json_path = reports_dir / f"xat-{fault}.json"
             with serve(fault) as url:
                 old = os.environ.get("WORKFLOW_DEMO_URL")
                 os.environ["WORKFLOW_DEMO_URL"] = url
                 try:
                     sink = io.StringIO()
                     with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-                        report = execute_workflow(
-                            repo_root=ROOT,
-                            kb=kb,
-                            suites=suites,
-                            generated_dir=out_dir,
-                            reports_dir=reports_dir,
-                            workers=2,
-                            http_log="off",
-                            extra_args=["-q"],
+                        xat_run(
+                            RunRequest(
+                                paths=[out_dir],
+                                workers=2,
+                                http_log="off",
+                                json_report=xat_json_path,
+                                extra_args=["-o", f"pythonpath={ROOT.resolve()}", "-q"],
+                            )
                         )
                 finally:
                     if old is None:
                         os.environ.pop("WORKFLOW_DEMO_URL", None)
                     else:
                         os.environ["WORKFLOW_DEMO_URL"] = old
-            xat_report = RunResult.from_dict(json.loads(Path(report["xat_report"]).read_text(encoding="utf-8")))
-            return report, xat_report
+            gate_report = evaluate_gate(
+                repo_root=ROOT,
+                kb=kb,
+                suites=suites,
+                generated_dir=out_dir,
+                xat_report_path=xat_json_path,
+            )
+            xat_report = RunResult.from_dict(json.loads(xat_json_path.read_text(encoding="utf-8")))
+            return gate_report, xat_report
 
         baseline, base_xat = run_with_fault("none")
         if baseline["status"] != "passed" or not baseline["complete"]:
             raise ValueError(f"基线验收未通过：{baseline}")
         if base_xat.counts["passed"] != baseline["planned"]:
             raise ValueError(f"基线通过数不符：{base_xat.counts}")
-        print(f"[demo] baseline: PASSED ({baseline['passed']}/{baseline['planned']} via xat 0.8.0 pytest+xdist)")
+        print(f"[demo] baseline: PASSED ({baseline['passed']}/{baseline['planned']} via xat 0.8.0 + gate)")
 
         for fault in ("reject-writes", "double-reserve", "missing-record"):
-            report, xat_report = run_with_fault(fault)
+            gate_report, xat_report = run_with_fault(fault)
             failed = xat_report.failed_cases
-            if report["status"] != "failed" or not failed:
+            if gate_report["status"] != "failed" or not failed:
                 raise ValueError(f"注入故障 {fault} 未被断言检出")
             if any(c.state != CaseRunState.ASSERT_ERROR for c in failed):
                 raise ValueError(f"注入故障 {fault} 出现非业务断言错误：{[c.state.name for c in failed]}")
@@ -104,7 +104,7 @@ def run_demo(*, kb_dir: Path, playbooks_dir: Path, out_dir: Path) -> int:
             hit_ids = sorted(c.meta["playbook_id"] for c in failed)
             print(f"[demo] fault={fault}: DETECTED by ASSERT_ERROR on {hit_ids} (HTTP exchanges attached)")
 
-    print("Demo verified via xat 0.8.0 (pytest + xdist; baseline passed + 3/3 seeded defects caught as ASSERT_ERROR).")
+    print("Demo verified via xat 0.8.0 + workflow gate (baseline passed + 3/3 seeded defects caught as ASSERT_ERROR).")
     return 0
 
 
@@ -113,10 +113,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kb-dir", default=str(ROOT / "knowledge"), help="知识库目录（默认内置 ./knowledge，可指向外部 Git 知识库）")
     parser.add_argument("--playbooks-dir", default=str(ROOT / "playbooks"), help="测试剧本目录（默认 ./playbooks）")
     parser.add_argument("--out-dir", default=str(ROOT / "generated_tests"), help="生成的 pytest+xat 回归脚本目录（默认 ./generated_tests）")
-    parser.add_argument("--reports-dir", default=str(ROOT / "reports"), help="执行报告目录（默认 ./reports）")
 
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("demo", help="通过 xat 0.8.0 (pytest+xdist) 跑通基线与 3 种故障注入自证闭环")
+    sub.add_parser("demo", help="直接用 xat 0.8.0 + workflow gate 跑通基线与 3 种故障注入自证闭环")
 
     p_impact = sub.add_parser("impact", help="基于 git diff 分析知识库变更对剧本的影响")
     p_impact.add_argument("--base", default=None, help="对比的 Git 基准提交或分支（如 origin/main）")
@@ -131,18 +130,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_render = sub.add_parser("render", help="将审定剧本确定性编译为纯函数式 pytest + xat 回归脚本")
     p_render.add_argument("--check", action="store_true", help="CI 漂移校验模式：检查入库脚本与剧本是否完全一致")
 
-    p_run = sub.add_parser("run", help="校验并通过 xat 0.8.0 (pytest) 执行生成的回归脚本")
-    p_run.add_argument("-n", "--workers", type=_parse_workers, default=None, help="并发进程数（如 4 / auto；默认串行）")
-    p_run.add_argument("-k", "--keyword", default=None, help="按用例名或 playbook_id 布尔表达式过滤执行")
-    p_run.add_argument("-m", "--marker", default=None, help="按 @case_meta 标签布尔表达式过滤执行（如 'smoke and not negative'）")
-    p_run.add_argument("-t", "--timeout", type=float, default=None, help="单用例超时秒数（映射到 pytest-timeout）")
-    p_run.add_argument("--http", choices=("full", "brief", "off"), default="brief", help="控制台 HTTP 日志档位（默认 brief）")
+    p_gate = sub.add_parser(
+        "gate",
+        help="消费 xatrun/pytest 产出的 schema_version=3 JSON 报告，结合漂移检查与 blocked 规则做交付门禁",
+    )
+    p_gate.add_argument("xat_report", help="由 xatrun -o 或 pytest --xat-out 产出的 JSON 报告路径")
+    p_gate.add_argument("--filtered", action="store_true", help="声明本次为子集过滤运行（如 -m smoke）；通过但 complete=false")
+    p_gate.add_argument("--allow-uncovered", action="store_true", help="允许存在暂未覆盖的活跃规则")
+    p_gate.add_argument("--output", default=None, help="可选将完整门禁汇总 JSON 写入指定文件")
     return parser
 
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    kb_dir, playbooks_dir, out_dir, reports_dir = _resolve_paths(args)
+    kb_dir, playbooks_dir, out_dir = _resolve_paths(args)
 
     if args.command == "demo":
         return run_demo(kb_dir=kb_dir, playbooks_dir=playbooks_dir, out_dir=out_dir)
@@ -177,29 +178,35 @@ def main(argv=None) -> int:
         print(f"{verb} ({len(files)} file(s): {', '.join(f.name for f in files)})")
         return 0
 
-    if args.command == "run":
-        report = execute_workflow(
+    if args.command == "gate":
+        report = evaluate_gate(
             repo_root=ROOT,
             kb=kb,
             suites=suites,
             generated_dir=out_dir,
-            reports_dir=reports_dir,
-            workers=args.workers,
-            keyword=args.keyword,
-            marker=args.marker,
-            timeout=args.timeout,
-            http_log=args.http,
+            xat_report_path=Path(args.xat_report),
+            filtered=args.filtered,
+            require_full_rule_coverage=not args.allow_uncovered,
         )
+        if args.output:
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            report["gate_report"] = str(out_path.resolve())
         print(json.dumps({
+            "mode": report["mode"],
             "status": report["status"],
             "complete": report["complete"],
             "passed": report["passed"],
             "failed": report["failed"],
+            "ready": report["ready"],
+            "planned": report["planned"],
             "xat_counts": report["xat_counts"],
             "blocked": len(report["blocked"]),
+            "missing_ready": len(report["missing_ready_ids"]),
+            "reasons": report["reasons"],
             "xat_report": report["xat_report"],
-            "junit_xml": report["junit_xml"],
-            "workflow_report": report["workflow_report"],
+            **({"gate_report": report["gate_report"]} if "gate_report" in report else {}),
         }, ensure_ascii=False))
         return 0 if report["status"] == "passed" else 1
 
