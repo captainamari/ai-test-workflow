@@ -61,7 +61,7 @@ def evaluate_gate(
     duplicate_playbook_ids: list[str] = []
     unattributed_cases: list[str] = []
     for case in xat_result.cases:
-        pid = case.meta.get("playbook_id")
+        pid = case.meta.get("playbook_id") if case.meta else None
         if not isinstance(pid, str) or not pid.strip():
             unattributed_cases.append(case.case_id)
             continue
