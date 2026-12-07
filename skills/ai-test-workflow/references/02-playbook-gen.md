@@ -11,4 +11,4 @@
    - 按单条用例真实需要填写 `required_caps`；若某项 Python 可测试性 API 尚未就绪（`available: false`），将受影响用例标记为 `status: "blocked"` 并写明具体缺口，绝不编造 API 或用 skip 隐藏。
 4. 预期必须完全由知识库规则独立推导，严禁先跑被测服务再反填预期，严禁读取本地演示服务实现源码。
 5. 运行 `python workflow.py check`（若报错最多做 2 次局部修复），再运行 `python workflow.py preview` 输出人类可读的 Markdown 评审表。
-6. 停止在 PR 人工剧本评审处：提交可读评审表、新增/变更用例列表和 `blocked` 能力需求清单，待人工确认后再执行 `workflow.py render` 与 `workflow.py run`。
+6. 停止在 PR 人工剧本评审处：提交可读评审表、新增/变更用例列表和 `blocked` 能力需求清单，待人工确认后再执行 `workflow.py render`、直接调用 `xatrun generated_tests -o reports/xat.json` 执行，并用 `workflow.py gate reports/xat.json` 验收交付门禁。

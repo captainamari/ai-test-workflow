@@ -1,8 +1,7 @@
 {
   "module": "inventory_reserve",
-  "suite_class": "InventoryReserveTests",
-  "base_case_import": "from examples.inventory_demo.api import InventoryCase",
-  "base_case_class": "InventoryCase",
+  "api_import": "from examples.inventory_demo.api import InventoryAPI",
+  "api_class": "InventoryAPI",
   "default_tags": [
     "inventory",
     "regression"

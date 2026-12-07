@@ -102,21 +102,21 @@
     <section class="card">
       <div class="badges">
         <span class="badge blue">AI Test Workflow V2</span>
-        <span class="badge green">内置 Git 知识库 + xat 0.7.0</span>
+        <span class="badge green">内置 Git 知识库 + xat 0.8.0 (pytest)</span>
         <span class="badge purple">业务无关内核 core/</span>
         <span class="badge">静态架构与流程图（可离线打开）</span>
       </div>
       <h1>AI Test Workflow V2：两仓协同架构与知识反哺闭环流程图</h1>
       <p>
         面向真实研发流程（需求评审更新知识库 → 开发封装 Python 可测试性 API → AI 增量设计剧本 → 人工 PR 评审 →
-        批量编译 <code>xat</code> 回归脚本入库 → 验收与每日定时回归 → 失败归因反哺知识库），彻底解耦业务模型，具备跨团队低成本可迁移性。
+        批量编译纯函数式 <code>pytest</code> + <code>xat</code> 回归脚本入库 → 直接用 <code>xatrun</code> / <code>pytest</code> 执行并由 <code>workflow.py gate</code> 守门 → 基于五态归因反哺知识库），彻底解耦业务模型、消除冗余执行包装层，具备跨团队低成本可迁移性。
       </p>
     </section>
 
     <!-- Diagram 1: Two-Repo System Architecture -->
     <section class="card">
-      <h2>1. 两仓协同系统架构图（ai-test-workflow × xat）</h2>
-      <p>工作流与执行底座边界清晰：<code>ai-test-workflow</code> 负责知识演进、影响分析、受控剧本设计与确定性编译；<code>xat</code> 负责契约请求构造、并发隔离执行、脱敏诊断与 CI 报告。</p>
+      <h2>1. 两仓协同系统架构图（ai-test-workflow × xat 0.8.0）</h2>
+      <p>职责边界彻底收敛（无二次执行包装）：<code>ai-test-workflow</code> 只负责「执行前编排 + 执行后交付门禁」（知识影响分析、强类型契约校验、PR 评审表、确定性编译与 <code>blocked</code> 门禁）；<code>xat 0.8.0</code> 以 <code>pytest</code> + <code>pytest-xdist</code> + <code>pytest-timeout</code> 直接承担「执行期」，保留完整 <code>pytest</code> 生态参数、五态归因与 HTTP 抓包。</p>
       <div class="svg-wrap">
         <svg viewBox="0 0 1080 390" role="img" aria-label="ai-test-workflow 与 xat 两仓协同架构图">
           <defs>
@@ -130,13 +130,13 @@
 
           <!-- Repo 1: ai-test-workflow -->
           <rect x="14" y="14" width="668" height="360" rx="14" fill="var(--blue-bg)" stroke="var(--blue)" stroke-width="1.8" />
-          <text x="32" y="40" font-size="14" font-weight="700" fill="var(--blue)">仓库 A：ai-test-workflow（知识驱动与 AI 编排层）</text>
+          <text x="32" y="40" font-size="14" font-weight="700" fill="var(--blue)">仓库 A：ai-test-workflow（执行前编排 + 执行后交付门禁）</text>
 
           <!-- Built-in KB -->
           <rect x="32" y="56" width="296" height="140" rx="10" fill="var(--surface)" stroke="var(--blue)" stroke-width="1.5" />
           <text x="48" y="80" font-size="13" font-weight="700" fill="var(--text)">Git 知识库 knowledge/（支持 --kb-dir 外置）</text>
           <text x="48" y="103" font-size="12" fill="var(--muted)">• rules/*.md — 稳定 ID / scope / status</text>
-          <text x="48" y="123" font-size="12" fill="var(--muted)">• contracts/*.json — 共享 xat 契约格式</text>
+          <text x="48" y="123" font-size="12" fill="var(--muted)">• contracts/*.json — 共享 xat 强类型契约</text>
           <text x="48" y="143" font-size="12" fill="var(--muted)">• capabilities.json — Python 可测试性 API</text>
           <text x="48" y="163" font-size="12" fill="var(--amber)" font-weight="600">• pitfalls.md — 失败排查沉淀的避坑库</text>
           <text x="48" y="183" font-size="12" fill="var(--muted)">（Git 原生版本历史 + PR 审批）</text>
@@ -146,13 +146,13 @@
           <text x="368" y="80" font-size="13" font-weight="700" fill="var(--purple)">AI 助手 Skill + 通用测试剧本</text>
           <text x="368" y="103" font-size="12" fill="var(--muted)">• 01-kb-update.md（需求→知识更新）</text>
           <text x="368" y="123" font-size="12" fill="var(--muted)">• 02-playbook-gen.md（增量剧本生成）</text>
-          <text x="368" y="143" font-size="12" fill="var(--muted)">• 03-diagnose-and-learn.md（诊断反哺）</text>
+          <text x="368" y="143" font-size="12" fill="var(--muted)">• 03-diagnose-and-learn.md（五态诊断反哺）</text>
           <text x="368" y="163" font-size="12" fill="var(--muted)">• 04-onboard-team.md（新团队接入）</text>
           <text x="368" y="183" font-size="12" fill="var(--text)" font-weight="600">→ 唯一剧本真源：playbooks/*.json</text>
 
           <!-- Core Engine -->
           <rect x="32" y="214" width="632" height="142" rx="10" fill="var(--surface)" stroke="var(--blue)" stroke-width="1.5" />
-          <text x="48" y="238" font-size="13" font-weight="700" fill="var(--blue)">业务无关内核 core/ + workflow.py CLI</text>
+          <text x="48" y="238" font-size="13" font-weight="700" fill="var(--blue)">业务无关内核 core/ + workflow.py CLI（零执行包装）</text>
 
           <rect x="48" y="252" width="114" height="88" rx="8" fill="var(--surface-alt)" stroke="var(--border)" />
           <text x="105" y="276" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">core/kb.py</text>
@@ -161,7 +161,7 @@
 
           <rect x="170" y="252" width="114" height="88" rx="8" fill="var(--surface-alt)" stroke="var(--border)" />
           <text x="227" y="276" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">playbook.py</text>
-          <text x="227" y="296" text-anchor="middle" font-size="12" fill="var(--muted)">单用例能力检查</text>
+          <text x="227" y="296" text-anchor="middle" font-size="12" fill="var(--muted)">强类型契约校验</text>
           <text x="227" y="314" text-anchor="middle" font-size="12" fill="var(--muted)">impact 过期分析</text>
 
           <rect x="292" y="252" width="114" height="88" rx="8" fill="var(--surface-alt)" stroke="var(--border)" />
@@ -171,37 +171,38 @@
 
           <rect x="414" y="252" width="114" height="88" rx="8" fill="var(--surface-alt)" stroke="var(--border)" />
           <text x="471" y="276" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">render.py</text>
-          <text x="471" y="296" text-anchor="middle" font-size="12" fill="var(--muted)">确定性生成 xat</text>
+          <text x="471" y="296" text-anchor="middle" font-size="12" fill="var(--muted)">生成纯 pytest</text>
           <text x="471" y="314" text-anchor="middle" font-size="12" fill="var(--muted)">--check 防漂移</text>
 
           <rect x="536" y="252" width="114" height="88" rx="8" fill="var(--surface-alt)" stroke="var(--border)" />
-          <text x="593" y="276" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">runner.py</text>
-          <text x="593" y="296" text-anchor="middle" font-size="12" fill="var(--muted)">调 xat.run()</text>
-          <text x="593" y="314" text-anchor="middle" font-size="12" fill="var(--muted)">blocked 门禁</text>
+          <text x="593" y="276" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">gate.py</text>
+          <text x="593" y="296" text-anchor="middle" font-size="12" fill="var(--muted)">消费 JSON v3</text>
+          <text x="593" y="314" text-anchor="middle" font-size="12" fill="var(--muted)">漏跑/blocked 门禁</text>
 
           <!-- Repo 2: xat -->
           <rect x="720" y="14" width="346" height="360" rx="14" fill="var(--green-bg)" stroke="var(--green)" stroke-width="1.8" />
-          <text x="738" y="40" font-size="14" font-weight="700" fill="var(--green)">仓库 B：xat 0.7.0（契约与执行底座）</text>
+          <text x="738" y="40" font-size="14" font-weight="700" fill="var(--green)">仓库 B：xat 0.8.0（pytest 契约与直接执行底座）</text>
 
           <rect x="738" y="58" width="310" height="70" rx="10" fill="var(--surface)" stroke="var(--green)" />
           <text x="754" y="81" font-size="12.5" font-weight="700" fill="var(--text)">契约层：xat.contract</text>
           <text x="754" y="102" font-size="12" fill="var(--muted)">JsonTemplateProvider / Protobuf 扩展</text>
-          <text x="754" y="118" font-size="12" fill="var(--muted)">支持 OMIT 与 strict=False 负向透传</text>
+          <text x="754" y="118" font-size="12" fill="var(--muted)">strict 强类型拦截 / OMIT / response_types</text>
 
           <rect x="738" y="142" width="310" height="70" rx="10" fill="var(--surface)" stroke="var(--green)" />
-          <text x="754" y="165" font-size="12.5" font-weight="700" fill="var(--text)">团队 Python 可测试性 API 层</text>
-          <text x="754" y="186" font-size="12" fill="var(--muted)">继承 xat.BaseCase，封装底层 C++/RPC/HTTP</text>
-          <text x="754" y="202" font-size="12" fill="var(--muted)">统一鉴权、addCleanup 与 wait_until</text>
+          <text x="754" y="165" font-size="12.5" font-weight="700" fill="var(--text)">团队 Python 可测试性 API（Fixture DI）</text>
+          <text x="754" y="186" font-size="12" fill="var(--muted)">注入 xat_client 与 cleanup (LIFO 清理)</text>
+          <text x="754" y="202" font-size="12" fill="var(--muted)">原生 assert AST Diff + wait_until 轮询</text>
 
           <rect x="738" y="226" width="310" height="130" rx="10" fill="var(--surface)" stroke="var(--green)" />
-          <text x="754" y="249" font-size="12.5" font-weight="700" fill="var(--text)">执行器与每日回归（xatrun）</text>
+          <text x="754" y="249" font-size="12.5" font-weight="700" fill="var(--text)">直接执行与每日回归（xatrun / pytest）</text>
           <text x="754" y="270" font-size="12" fill="var(--muted)">• 直接跑入库的 generated_tests/test_*.py</text>
-          <text x="754" y="290" font-size="12" fill="var(--muted)">• 方法级并发 (-c N) + 超时监督 + --tag</text>
+          <text x="754" y="290" font-size="12" fill="var(--muted)">• 透传全量 pytest 参数（-n/-m/-k/--lf/--pdb）</text>
           <text x="754" y="310" font-size="12" fill="var(--muted)">• 输出 JUnit XML（对接 CI 看板）</text>
-          <text x="754" y="330" font-size="12" fill="var(--green)" font-weight="600">• 输出 JSON v2（含 @case_meta 与脱敏 HTTP）</text>
+          <text x="754" y="330" font-size="12" fill="var(--green)" font-weight="600">• 输出 JSON v3 → 交由 workflow.py gate 验收</text>
 
           <!-- Cross-repo arrows -->
-          <path d="M 682 286 L 720 286" fill="none" stroke="var(--muted)" stroke-width="2.2" marker-end="url(#arr)" />
+          <path d="M 682 268 L 720 268" fill="none" stroke="var(--muted)" stroke-width="2.2" marker-end="url(#arr)" />
+          <path d="M 720 318 L 682 318" fill="none" stroke="var(--green)" stroke-width="2.2" stroke-dasharray="5,4" marker-end="url(#arr-green)" />
           <path d="M 720 96 L 682 96" fill="none" stroke="var(--green)" stroke-width="2.2" stroke-dasharray="5,4" marker-end="url(#arr-green)" />
         </svg>
       </div>
@@ -210,7 +211,7 @@
     <!-- Diagram 2: End-to-End Swimlane Flow -->
     <section class="card">
       <h2>2. 端到端研发测试与知识反哺全链路流程图</h2>
-      <p>三泳道清晰划分「人（业务/研发/QA）」「AI 助手（Skill）」「确定性工具（workflow.py + xat）」的职责边界：需求评审更新知识库，剧本左移生成并走 Git PR 人工把关，执行失败通过 <code>xat</code> 脱敏现场精准归因并反哺 <code>pitfalls.md</code>。</p>
+      <p>三泳道清晰划分「人（业务/研发/QA）」「AI 助手（Skill）」「确定性工具（workflow.py + xat 0.8.0）」的职责边界：需求评审更新知识库，剧本左移生成并走 Git PR 人工把关；编译出的测试脚本<strong>直接交由 <code>xatrun</code> / <code>pytest</code> 执行</strong>，执行后再由 <code>workflow.py gate</code> 结合五态归因与 <code>blocked</code> 清单做交付门禁，失败精准定责并反哺 <code>pitfalls.md</code>。</p>
       <div class="svg-wrap">
         <svg viewBox="0 0 1120 470" role="img" aria-label="V2 全链路三泳道流程图">
           <defs>
@@ -264,7 +265,7 @@
           <rect x="314" y="330" width="174" height="96" rx="10" fill="var(--surface)" stroke="var(--blue)" stroke-width="2" />
           <text x="401" y="354" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--blue)">④ 契约校验 &amp; 评审表</text>
           <text x="401" y="376" text-anchor="middle" font-size="12" fill="var(--text)">check + preview</text>
-          <text x="401" y="395" text-anchor="middle" font-size="12" fill="var(--muted)">单用例能力 + 契约校验</text>
+          <text x="401" y="395" text-anchor="middle" font-size="12" fill="var(--muted)">单用例能力 + 强类型契约</text>
           <text x="401" y="413" text-anchor="middle" font-size="12" fill="var(--muted)">输出 PR Markdown 表</text>
 
           <!-- H2: Human PR Gate -->
@@ -278,21 +279,21 @@
           <rect x="528" y="330" width="176" height="96" rx="10" fill="var(--surface)" stroke="var(--blue)" stroke-width="2" />
           <text x="616" y="354" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--blue)">⑥ 编译入库回归脚本</text>
           <text x="616" y="376" text-anchor="middle" font-size="12" fill="var(--text)">workflow.py render</text>
-          <text x="616" y="395" text-anchor="middle" font-size="12" fill="var(--muted)">产出 xat.BaseCase .py</text>
+          <text x="616" y="395" text-anchor="middle" font-size="12" fill="var(--muted)">产出纯 pytest + xat .py</text>
           <text x="616" y="413" text-anchor="middle" font-size="12" fill="var(--muted)">CI 用 --check 防手改</text>
 
-          <!-- T4: xat run & daily regression -->
-          <rect x="744" y="330" width="174" height="96" rx="10" fill="var(--surface)" stroke="var(--blue)" stroke-width="2" />
-          <text x="831" y="354" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--blue)">⑦ 验收与每日定时回归</text>
-          <text x="831" y="376" text-anchor="middle" font-size="12" fill="var(--text)">run / xatrun -c 4</text>
-          <text x="831" y="395" text-anchor="middle" font-size="12" fill="var(--muted)">JUnit XML + JSON v2</text>
-          <text x="831" y="413" text-anchor="middle" font-size="12" fill="var(--muted)">blocked 不算完整通过</text>
+          <!-- T4: xat direct run & gate -->
+          <rect x="744" y="330" width="174" height="96" rx="10" fill="var(--surface)" stroke="var(--green)" stroke-width="2" />
+          <text x="831" y="354" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--green)">⑦ 直接执行 &amp; 交付门禁</text>
+          <text x="831" y="376" text-anchor="middle" font-size="12" fill="var(--text)">xatrun / pytest 直接跑</text>
+          <text x="831" y="395" text-anchor="middle" font-size="12" fill="var(--muted)">产 JSON v3 + JUnit XML</text>
+          <text x="831" y="413" text-anchor="middle" font-size="12" fill="var(--blue)" font-weight="600">→ workflow.py gate 守门</text>
 
           <!-- AI2: Diagnose & Feedback -->
           <rect x="934" y="172" width="164" height="96" rx="10" fill="var(--surface)" stroke="var(--amber)" stroke-width="2" />
-          <text x="1016" y="196" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--amber)">⑧ 失败诊断与反哺</text>
+          <text x="1016" y="196" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--amber)">⑧ 五态诊断与反哺</text>
           <text x="1016" y="218" text-anchor="middle" font-size="12" fill="var(--text)">03-diagnose-and-learn</text>
-          <text x="1016" y="237" text-anchor="middle" font-size="12" fill="var(--muted)">读 meta + 脱敏 HTTP</text>
+          <text x="1016" y="237" text-anchor="middle" font-size="12" fill="var(--muted)">读五态 + meta + HTTP</text>
           <text x="1016" y="255" text-anchor="middle" font-size="12" fill="var(--muted)">真Bug提单 / 错则改KB</text>
 
           <!-- Arrows -->
@@ -303,7 +304,7 @@
           <path d="M 616 118 L 616 328" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#a-gray)" />
           <path d="M 704 378 L 742 378" fill="none" stroke="var(--muted)" stroke-width="1.8" marker-end="url(#a-gray)" />
           <path d="M 918 378 L 1016 378 L 1016 270" fill="none" stroke="var(--amber)" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#a-amber)" />
-          <text x="975" y="368" text-anchor="middle" font-size="12" fill="var(--amber)">失败报告</text>
+          <text x="975" y="368" text-anchor="middle" font-size="12" fill="var(--amber)">五态报告</text>
 
           <!-- Feedback loop back to H1 -->
           <path d="M 1016 172 L 1016 20 L 196 20 L 196 26" fill="none" stroke="var(--amber)" stroke-width="2" stroke-dasharray="6,4" marker-end="url(#a-amber)" />
@@ -317,16 +318,16 @@
       <h2>3. 命令速查与设计取舍</h2>
       <div class="grid-3">
         <div class="mini">
-          <h3>为什么去掉本地哈希链？</h3>
-          <p>Git 本身就是演进审计链；<code>workflow.py impact</code> 用 <code>git diff</code> 替代全量冻结，<code>render --check</code> 替代本地代码验签，极大降低高频需求变更下的操作摩擦。</p>
+          <h3>为什么直接用 xatrun / pytest，去掉 workflow.py run？</h3>
+          <p><code>xat 0.8.0</code> 本身已是 <code>pytest11</code> 插件，直接跑 <code>xatrun</code> 或 <code>pytest</code> 即可享受全部原生参数与五态归因。去掉冗余执行包装层后，<code>workflow.py</code> 只聚焦执行前编译与执行后 <code>gate</code> 门禁。</p>
         </div>
         <div class="mini">
-          <h3>如何保证跨团队可迁移？</h3>
-          <p><code>core/</code> 零业务字段耦合。新团队只维护自己的 <code>knowledge/</code>（或传 <code>--kb-dir</code>）和一个继承 <code>xat.BaseCase</code> 的 Python 可测试性 API 基类即可。</p>
+          <h3>workflow.py gate 解决了 xat 无法感知的什么问题？</h3>
+          <p><code>xatrun</code> 只运行已就绪的 <code>ready</code> 测试；<code>gate</code> 结合知识库与剧本，拦截生成脚本手改漂移、漏跑 <code>ready</code> 用例、意外 <code>skip</code> 以及存在 <code>blocked</code> 能力缺口却误报完整交付的风险。</p>
         </div>
         <div class="mini">
-          <h3>为什么强调知识反哺闭环？</h3>
-          <p>每次排查发现剧本逻辑或预期推导失误时，联动补充 <code>knowledge/pitfalls.md</code>，让 AI 生成质量随团队迭代持续产生复利，避免重复踩坑。</p>
+          <h3>为什么强调五态归因 + 知识反哺闭环？</h3>
+          <p><code>xat</code> 先按五态自动分流环境/网络故障（<code>CONNECT_ERROR</code>）与业务断言失败（<code>ASSERT_ERROR</code>）；属剧本或预期误判时联动补充 <code>knowledge/pitfalls.md</code>，越用越准。</p>
         </div>
       </div>
 
@@ -340,11 +341,12 @@
         </thead>
         <tbody>
           <tr><td><code>python workflow.py impact [--base REF]</code></td><td>扫描 <code>knowledge/</code> 的 Git 变动，列出未覆盖规则与 <code>STALE</code> 剧本</td><td>需求评审更新知识库后</td></tr>
-          <tr><td><code>python workflow.py check</code></td><td>校验规则引用、单用例能力子集、<code>xat</code> 契约拼写与 <code>blocked</code> 规范</td><td>AI 生成或修改剧本后、CI PR 门禁</td></tr>
+          <tr><td><code>python workflow.py check</code></td><td>校验规则引用、单用例能力子集、<code>xat 0.8.0</code> 强类型契约与 <code>blocked</code> 规范</td><td>AI 生成或修改剧本后、CI PR 门禁</td></tr>
           <tr><td><code>python workflow.py preview</code></td><td>生成人类可读 Markdown 评审表（含历史避坑条目与 <code>STALE</code> 标记）</td><td>提交 Git PR 供业务/QA 评审</td></tr>
-          <tr><td><code>python workflow.py render [--check]</code></td><td>确定性编译为 <code>generated_tests/test_*.py</code>（<code>--check</code> 校验无手改漂移）</td><td>剧本审定后入库、CI PR 门禁</td></tr>
-          <tr><td><code>python workflow.py run -c 4</code></td><td>调用 <code>xat</code> 并发执行并产出 JSON v2 + JUnit XML，保留 <code>blocked</code> 门禁</td><td>本次需求验收执行</td></tr>
-          <tr><td><code>python workflow.py demo</code></td><td>内置 11 条基线用例 + 3 种故障注入自证（含脱敏 HTTP 现场验证）</td><td>环境初始化检查、CI 自证</td></tr>
+          <tr><td><code>python workflow.py render [--check]</code></td><td>确定性编译为纯函数式 <code>pytest</code> + <code>xat</code> 脚本（<code>--check</code> 校验无漂移）</td><td>剧本审定后入库、CI PR 门禁</td></tr>
+          <tr><td><code>xatrun generated_tests -n 4 -o reports/xat.json</code></td><td>直接由 <code>xat 0.8.0</code> / 原生 <code>pytest</code> 并发执行，产 JSON v3 + JUnit XML</td><td>本地调试、验收执行、每日定时回归</td></tr>
+          <tr><td><code>python workflow.py gate reports/xat.json [--filtered]</code></td><td>消费 <code>xat</code> JSON v3 报告，把守防漂移、防漏跑与 <code>blocked</code> 交付门禁</td><td>执行完成后、CI 交付卡点</td></tr>
+          <tr><td><code>python workflow.py demo</code></td><td>内置 11 条基线用例 + 3 种故障注入自证（直调 <code>xat</code> + <code>gate</code>）</td><td>环境初始化检查、CI 自证</td></tr>
         </tbody>
       </table>
     </section>

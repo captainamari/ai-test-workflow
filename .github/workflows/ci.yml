@@ -23,8 +23,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install xat contract test framework
-        run: python -m pip install "git+https://github.com/captainamari/xat.git"
+      - name: Install xat 0.8.0 (pytest + xdist + timeout base)
+        run: python -m pip install "git+https://github.com/captainamari/xat.git@v0.8.0"
 
       - name: Check knowledge base, playbooks & contracts
         run: python workflow.py check
@@ -51,14 +51,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install xat
-        run: python -m pip install "git+https://github.com/captainamari/xat.git"
-      - name: Run daily regression against staging (replace WORKFLOW_DEMO_URL with team staging secret)
+      - name: Install xat 0.8.0
+        run: python -m pip install "git+https://github.com/captainamari/xat.git@v0.8.0"
+      - name: Run daily regression directly via xatrun and verify delivery gate
         run: |
           if [ -n "${{ secrets.STAGING_BASE_URL }}" ]; then
+            set +e
             WORKFLOW_DEMO_URL="${{ secrets.STAGING_BASE_URL }}" \
-              xatrun generated_tests -c 4 --redact-http --tag regression \
-              --json-report reports/daily-xat.json --junit-xml reports/daily-junit.xml
+              xatrun generated_tests -n 4 -m regression \
+              -o reports/daily-xat.json --xat-junit reports/daily-junit.xml
+            set -e
+            python workflow.py gate reports/daily-xat.json --output reports/daily-gate.json
           else
             echo "STAGING_BASE_URL 未配置，执行内置 demo 验证闭环"
             python workflow.py demo
